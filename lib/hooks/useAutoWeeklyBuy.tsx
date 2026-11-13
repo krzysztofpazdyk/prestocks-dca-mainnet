@@ -13,6 +13,7 @@ import {
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useKeeperSignMessage } from "@/components/PrivyWalletBridge";
 import { classifyDefer } from "@/lib/account-mode";
+import { isMainnetCluster } from "@/lib/cluster";
 import { type PurchaseFeeRow } from "@/lib/fee-display";
 import {
   clearStatusAuthCache,
@@ -240,6 +241,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
 
   useEffect(() => {
     if (!ownerKey) return;
+    if (isMainnetCluster()) return;
     const epoch = statusEpochRef.current;
     let cancelled = false;
     void (async () => {

@@ -515,6 +515,32 @@ const pl: Dict = {
   "prestocks.corsProxy": "CORS zablokował prestocks.com w przeglądarce — użyto proxy API.",
   "prestocks.sessionFallback": "Nie udało się pobrać live PreStocks (CORS/sieć). Pokazuję ostatni udany fetch z tej sesji.",
   "prestocks.snapshotError": "Błąd PreStocks: {detail}. Brak danych.",
+
+  "mainnet.feeDisclosure":
+    "Tokeny PreStocks pobierają 1% opłaty przy każdym transferze, także przy zakupie (już uwzględnione w liczbie tokenów) i przy późniejszej sprzedaży lub przelewie.",
+  "mainnet.risksTitle": "Ryzyka",
+  "mainnet.risksBody":
+    "Emitent PreStocks może wstrzymać transfery tokenów (pause) oraz ma stałego delegata (permanent delegate), który może przenieść lub spalić tokeny z każdego konta. Opłatę transferową emitent może zmienić.",
+  "mainnet.risksAck": "Rozumiem",
+  "mainnet.risksNeedAck": "Zaznacz „Rozumiem” przy ryzykach, zanim kupisz.",
+  "mainnet.rentTitle": "Koszt założenia konta (zwrotny)",
+  "mainnet.rentNote": "wraca w całości przy zamknięciu konta",
+  "mainnet.activate": "Aktywuj token",
+  "mainnet.activateHint": "{sol} SOL/token, wraca przy zamknięciu pustego konta tokena",
+  "mainnet.closeEmpty": "Zamknij puste konta tokenów",
+  "mainnet.closeBlocked":
+    "Konto tokena ma saldo — zamknięcie jest niedostępne, aż saldo spadnie do zera.",
+  "mainnet.priceUnavailable": "Cena niedostępna",
+  "mainnet.autoRunning": "Trwa zakup automatyczny. Spróbuj później.",
+  "mainnet.slippage": "Cena zmieniła się bardziej niż dopuszczalne — spróbuj ponownie",
+  "mainnet.paused": "Zakupy są chwilowo wstrzymane",
+  "mainnet.partial": "Zakup częściowy",
+  "mainnet.progress": "{done}/3 tokenów kupione",
+  "mainnet.retry": "Ponów brakujące",
+  "mainnet.previewTitle": "Podgląd zakupu",
+  "mainnet.networkFee": "Opłata sieciowa",
+  "mainnet.ataRent": "Kaucja konta tokena",
+  "mainnet.feeIncluded": "zawiera 1% opłaty transferowej PreStocks",
 };
 
 const en: Dict = {
@@ -1001,6 +1027,32 @@ const en: Dict = {
   "prestocks.corsProxy": "CORS blocked prestocks.com in the browser — used the API proxy.",
   "prestocks.sessionFallback": "Could not fetch live PreStocks (CORS/network). Showing the last successful fetch from this session.",
   "prestocks.snapshotError": "PreStocks error: {detail}. No data.",
+
+  "mainnet.feeDisclosure":
+    "PreStocks tokens charge a 1% fee on every transfer, including the purchase (already included in the token amount) and any later sale or transfer.",
+  "mainnet.risksTitle": "Risks",
+  "mainnet.risksBody":
+    "The PreStocks issuer can pause token transfers and has a permanent delegate that can move or burn tokens from any account. The issuer can change the transfer fee.",
+  "mainnet.risksAck": "I understand",
+  "mainnet.risksNeedAck": "Tick “I understand” on the risks before you buy.",
+  "mainnet.rentTitle": "Account setup cost (refundable)",
+  "mainnet.rentNote": "comes back in full when the account is closed",
+  "mainnet.activate": "Activate token",
+  "mainnet.activateHint": "{sol} SOL/token, returned when the empty token account is closed",
+  "mainnet.closeEmpty": "Close empty token accounts",
+  "mainnet.closeBlocked":
+    "The token account has a balance — closing stays unavailable until the balance is zero.",
+  "mainnet.priceUnavailable": "Price unavailable",
+  "mainnet.autoRunning": "An automatic purchase is in progress. Try again later.",
+  "mainnet.slippage": "The price moved more than allowed — try again",
+  "mainnet.paused": "Purchases are paused for now",
+  "mainnet.partial": "Partial purchase",
+  "mainnet.progress": "{done}/3 tokens bought",
+  "mainnet.retry": "Retry missing",
+  "mainnet.previewTitle": "Buy preview",
+  "mainnet.networkFee": "Network fee",
+  "mainnet.ataRent": "Token account deposit",
+  "mainnet.feeIncluded": "includes the 1% PreStocks transfer fee",
 };
 
 const dictionaries: Record<Locale, Dict> = { pl, en };

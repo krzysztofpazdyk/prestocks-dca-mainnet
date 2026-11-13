@@ -1,0 +1,278 @@
+"use client";
+
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { useConnection } from "@solana/wallet-adapter-react";
+import { isMainnetCluster } from "@/lib/cluster";
+import { PRESTOCKS_URL } from "@/lib/disclosures";
+import { useIsClient } from "@/lib/hooks/useIsClient";
+import { executedBuyPriceUsd } from "@/lib/mainnet-card";
+import { progressLabel, type RunSnap } from "@/lib/owner-buy";
+import { getBuyPreview, subscribeBuyPreview } from "@/lib/buy-preview-store";
+import { lamportsToSol, onboardingRent, type OnboardingRent } from "@/lib/rent-quote";
+import { readRiskAck, riskAckRevision, subscribeRiskAck, writeRiskAck } from "@/lib/risk-ack";
+import { useI18n } from "@/lib/i18n";
+import { MINTS, nameForMint } from "@/lib/universe";
+import { usePredca } from "@/lib/hooks/usePredca";
+
+function subscribeClock(onChange: () => void): () => void {
+  const id = setInterval(onChange, 30_000);
+  return () => clearInterval(id);
+}
+
+function readClockSec(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+function solText(lamports: number | null): string {
+  if (lamports == null) return "…";
+  return lamportsToSol(lamports).toFixed(7);
+}
+
+export function MainnetPanels({ owner }: { owner: string | null }) {
+  const { t, locale } = useI18n();
+  const { connection } = useConnection();
+  const predca = usePredca();
+  const preview = useSyncExternalStore(subscribeBuyPreview, getBuyPreview, () => null);
+  const isClient = useIsClient();
+  const riskRev = useSyncExternalStore(subscribeRiskAck, riskAckRevision, () => 0);
+  const nowSec = useSyncExternalStore(subscribeClock, readClockSec, () => 0);
+  const [rent, setRent] = useState<OnboardingRent | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const lang = locale === "en" ? "en" : "pl";
+  const acked = isClient && riskRev >= 0 && owner != null && readRiskAck(localStorage, owner);
+
+  useEffect(() => {
+    if (!isMainnetCluster()) return;
+    let cancelled = false;
+    void onboardingRent(connection).then((next) => {
+      if (!cancelled) setRent(next);
+    }).catch(() => {
+      if (!cancelled) setRent(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [connection]);
+
+  if (!isMainnetCluster()) return null;
+
+  const card = predca.config?.mainnet ?? null;
+  const snap: RunSnap | null = card
+    ? {
+        hasRun: card.hasRun,
+        runIndex: card.runIndex,
+        runStatus: card.runStatus,
+        runOrigin: card.runOrigin,
+        runOpenTs: card.runOpenTs,
+        runMints: card.runMints.map((mint) => mint.toBase58()),
+        legsDone: card.legsDone,
+        weeklyBudget: BigInt(predca.config?.weeklyBudgetUsdc?.toString() ?? "0"),
+        maxSlippageBps: card.maxSlippageBps,
+      }
+    : null;
+  const progress = snap && nowSec > 0 ? progressLabel(snap, nowSec, lang) : null;
+  const priceDown = predca.jupPrices.source === "unavailable";
+
+  function acceptRisks() {
+    if (!owner || typeof localStorage === "undefined") return;
+    writeRiskAck(localStorage, owner);
+  }
+
+  async function activate() {
+    if (picked.length === 0) return;
+    setBusy("activate");
+    setNote(null);
+    try {
+      const sig = await predca.activateTokens(picked);
+      setNote(sig);
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function closeEmpty() {
+    if (picked.length === 0) return;
+    setBusy("close");
+    setNote(null);
+    try {
+      const sig = await predca.closeEmptyTokens(picked);
+      setNote(sig);
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {priceDown ? (
+        <p className="rounded border border-[#f8717144] bg-[#141820] px-4 py-3 text-sm text-[#f87171]">
+          {t("mainnet.priceUnavailable")}
+        </p>
+      ) : null}
+
+      <details className="rounded-lg border border-[#fbbf2444] bg-[#141820] p-5" open>
+        <summary className="cursor-pointer text-[11px] uppercase tracking-[0.15em] text-[#fbbf24]">
+          {t("mainnet.risksTitle")}
+        </summary>
+        <p className="mt-2 text-sm leading-relaxed text-[#e8eef5]">{t("mainnet.risksBody")}</p>
+        <a
+          className="mt-2 inline-block text-xs text-[#2dd4bf] underline"
+          href={PRESTOCKS_URL}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {PRESTOCKS_URL}
+        </a>
+        {acked ? (
+          <p className="mt-3 text-xs text-[#2dd4bf]">{t("mainnet.risksAck")}</p>
+        ) : (
+          <button
+            type="button"
+            onClick={acceptRisks}
+            disabled={!owner}
+            className="mt-3 rounded border border-[#fbbf2466] px-3 py-1.5 text-xs uppercase tracking-wider text-[#fbbf24] disabled:opacity-40"
+          >
+            {t("mainnet.risksAck")}
+          </button>
+        )}
+      </details>
+
+      <section className="rounded-lg border border-[#1e2633] bg-[#141820] p-5">
+        <h2 className="text-[11px] uppercase tracking-[0.15em] text-[#a78bfa]">
+          {t("mainnet.rentTitle")}
+        </h2>
+        <p className="mt-2 text-xs text-[#8b95a8]">{t("mainnet.rentNote")}</p>
+        <ul className="mt-2 space-y-1 text-sm text-[#e8eef5]">
+          <li>UserConfig: {solText(rent?.userConfigLamports ?? null)} SOL</li>
+          <li>USDC vault: {solText(rent?.vaultLamports ?? null)} SOL</li>
+          <li>
+            {t("mainnet.activateHint", { sol: solText(rent?.tokenAtaLamports ?? null) })}
+          </li>
+        </ul>
+      </section>
+
+      <section className="rounded-lg border border-[#1e2633] bg-[#141820] p-5">
+        <h2 className="mb-2 text-[11px] uppercase tracking-[0.15em] text-[#a78bfa]">
+          {t("mainnet.activate")}
+        </h2>
+        <p className="mb-2 text-sm leading-relaxed text-[#e8eef5]">{t("mainnet.feeDisclosure")}</p>
+        <div className="flex flex-wrap gap-2">
+          {Object.keys(MINTS).map((name) => {
+            const on = picked.includes(name);
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={on}
+                onClick={() =>
+                  setPicked((prev) => (prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]))
+                }
+                className={`rounded border px-2 py-1 text-[10px] uppercase tracking-wider ${
+                  on ? "border-[#2dd4bf66] text-[#2dd4bf]" : "border-[#1e2633] text-[#8b95a8]"
+                }`}
+              >
+                {name}
+              </button>
+            );
+          })}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={picked.length === 0 || busy != null}
+            onClick={() => void activate()}
+            className="rounded border border-[#2dd4bf44] px-3 py-1.5 text-xs uppercase tracking-wider text-[#2dd4bf] disabled:opacity-40"
+          >
+            {t("mainnet.activate")}
+          </button>
+          <button
+            type="button"
+            disabled={picked.length === 0 || busy != null}
+            onClick={() => void closeEmpty()}
+            className="rounded border border-[#1e2633] px-3 py-1.5 text-xs uppercase tracking-wider text-[#8b95a8] disabled:opacity-40"
+          >
+            {t("mainnet.closeEmpty")}
+          </button>
+          <button
+            type="button"
+            disabled={busy != null}
+            onClick={() => void predca.simulateBuy(picked.slice(0, 3))}
+            className="rounded border border-[#1e2633] px-3 py-1.5 text-xs uppercase tracking-wider text-[#8b95a8] disabled:opacity-40"
+          >
+            {t("mainnet.retry")}
+          </button>
+        </div>
+        <p className="mt-2 text-[10px] text-[#8b95a8]">{t("mainnet.closeBlocked")}</p>
+        {note ? <p className="mt-2 text-xs text-[#c5cedb]">{note}</p> : null}
+      </section>
+
+      {progress ? (
+        <p className="rounded border border-[#1e2633] bg-[#141820] px-4 py-3 text-sm text-[#e8eef5]">
+          {progress}
+        </p>
+      ) : null}
+
+      {preview && preview.lines.length > 0 ? (
+        <section className="rounded-lg border border-[#2dd4bf33] bg-[#141820] p-5">
+          <h2 className="text-[11px] uppercase tracking-[0.15em] text-[#2dd4bf]">
+            {t("mainnet.previewTitle")}
+          </h2>
+          <ul className="mt-3 space-y-3">
+            {preview.lines.map((line) => (
+              <li key={`${line.mint}-${line.leg}`} className="text-sm text-[#e8eef5]">
+                <p>
+                  {line.name}: {line.usdc.toFixed(2)} USDC → {line.uiTokens.toFixed(6)} / min {line.minUiTokens.toFixed(6)}
+                </p>
+                <p className="text-xs text-[#8b95a8]">
+                  {t("mainnet.feeIncluded")}
+                  {line.effectivePrice != null ? ` · ${line.effectivePrice.toFixed(4)} USD` : ""}
+                  {line.usdPrice != null ? ` · ${line.usdPrice.toFixed(4)} USD` : ""}
+                </p>
+                <p className="text-xs text-[#8b95a8]">
+                  {t("mainnet.networkFee")}: {solText(line.networkFeeLamports)} SOL
+                  {line.ataRentLamports > 0
+                    ? ` · ${t("mainnet.ataRent")}: ${solText(line.ataRentLamports)} SOL`
+                    : ""}
+                </p>
+                <p className="text-xs leading-relaxed text-[#c5cedb]">{line.feeText}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {card && card.hasRun ? (
+        <section className="rounded-lg border border-[#1e2633] bg-[#141820] p-5">
+          <h2 className="text-[11px] uppercase tracking-[0.15em] text-[#a78bfa]">
+            {locale === "en" ? "Purchases" : "Zakupy"}
+          </h2>
+          <ul className="mt-2 space-y-1 text-xs text-[#c5cedb]">
+            {card.runMints.map((mint, index) => {
+              const done = (card.legsDone & (1 << index)) !== 0;
+              if (!done) return null;
+              const id = mint.toBase58();
+              const price = executedBuyPriceUsd(
+                card.legUsdcIn[index] ?? BigInt(0),
+                card.legOutRaw[index] ?? BigInt(0),
+                card.legUiMultiplierBits[index] ?? BigInt(0),
+              );
+              const origin = card.runOrigin === 2 ? (locale === "en" ? "manual" : "ręczny") : locale === "en" ? "auto" : "automatyczny";
+              return (
+                <li key={id}>
+                  {nameForMint(id) ?? id}: {price != null ? `${price.toFixed(4)} USD` : "—"} · {origin}
+                  {card.runStatus === 3 ? ` · ${t("mainnet.partial")}` : ""}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
+    </div>
+  );
+}

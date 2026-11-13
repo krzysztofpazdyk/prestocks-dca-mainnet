@@ -18,6 +18,9 @@ import {
   type JupPrices,
 } from "@/lib/jup-prices";
 import { priceRows, type PriceRowFlag } from "@/lib/price-rows";
+import { isMainnetCluster } from "@/lib/cluster";
+import { readRiskAck } from "@/lib/risk-ack";
+import { MainnetPanels } from "@/components/MainnetPanels";
 import {
   DUST,
   pnlSummary,
@@ -610,6 +613,22 @@ export function OverviewView() {
       }
 
       const tokenNames = buyable.slice(0, 3).map((r) => r.name);
+      if (isMainnetCluster()) {
+        const store = typeof localStorage === "undefined" ? null : localStorage;
+        if (!ownerBase58 || !readRiskAck(store, ownerBase58)) {
+          setPurchaseTone("fail");
+          showPurchase({ key: "mainnet.risksNeedAck" });
+          return;
+        }
+        const priceMissing =
+          predca.jupPrices.source === "unavailable" ||
+          tokenNames.some((name) => predca.jupPrices.quotes[name]?.usdPrice == null);
+        if (priceMissing) {
+          setPurchaseTone("fail");
+          showPurchase({ key: "mainnet.priceUnavailable" });
+          return;
+        }
+      }
       // LS is SoT for intended amount (sync on-chain before simulate_buy_v2 when dirty).
       const intendedAmount = resolvePurchaseAmount(predca.weeklyBudgetUsd, ownerBase58);
 
@@ -917,6 +936,7 @@ export function OverviewView() {
 
   return (
     <div className="space-y-5">
+      {isMainnetCluster() ? <MainnetPanels owner={ownerBase58} /> : null}
       {predca.accountUpdating ? (
         <p className="rounded border border-[#fbbf2444] bg-[#141820] px-4 py-3 text-sm leading-relaxed text-[#fbbf24]">
           {t("account.updating")}
@@ -937,7 +957,7 @@ export function OverviewView() {
             {t("predca.title")}
           </h2>
           <div className="flex flex-wrap items-center gap-2">
-            {connected && publicKey && (
+            {connected && publicKey && !isMainnetCluster() && (
               <button
                 type="button"
                 onClick={() => void onClaimFaucet()}
@@ -1550,6 +1570,9 @@ function PricesPanel({
         <h2 className="text-[11px] uppercase tracking-[0.15em] text-[#a78bfa]">
           {t("prices.panelTitle")}
         </h2>
+        {isMainnetCluster() ? (
+          <p className="mt-2 text-xs leading-relaxed text-[#e8eef5]">{t("mainnet.feeDisclosure")}</p>
+        ) : null}
         <button
           type="button"
           onClick={onRefresh}

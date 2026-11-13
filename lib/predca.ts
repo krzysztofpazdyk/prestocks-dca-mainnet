@@ -3,7 +3,6 @@ import {
   AccountLayout,
   ASSOCIATED_TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
-  getAssociatedTokenAddressSync,
   TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
 import {
@@ -13,6 +12,7 @@ import {
   Transaction,
 } from "@solana/web3.js";
 import idl from "@/idl/predca.json";
+import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
 import type { Predca } from "@/types/predca";
 import {
   isRpcTimeout,
@@ -230,7 +230,7 @@ export function formatUsd(amount: number, digits = 2): string {
 }
 
 export function ownerUsdcAta(owner: PublicKey, mint: PublicKey): PublicKey {
-  return getAssociatedTokenAddressSync(mint, owner, false, TOKEN_PROGRAM_ID);
+  return ataFor(owner, mint);
 }
 
 export type UserConfigData = {
@@ -240,11 +240,12 @@ export type UserConfigData = {
   lastRunTs: BN;
   bump: number;
   vaultBump: number;
-  /** Byte length. 59 = legacy, 305 = card. Absent on fixtures built before 5.0.26. */
+  /** Byte length. 59 = legacy, 305 = devnet card, 314 = mainnet card. */
   size?: number;
   /** True only for a 59-byte account. */
   legacy?: boolean;
   card?: UserCard;
+  mainnet?: import("@/lib/mainnet-card").MainnetCard;
 };
 
 export type RunRecordData = {
@@ -346,6 +347,7 @@ export async function fetchUserConfig(
     size: decoded.size,
     legacy: decoded.legacy,
     card: decoded.card,
+    mainnet: decoded.mainnet,
   };
 }
 
@@ -671,7 +673,7 @@ export async function fetchMockTokenBalances(
   const atas = entries.map(({ name, mint }) => ({
     name,
     mint,
-    ata: getAssociatedTokenAddressSync(mint, owner, false, TOKEN_PROGRAM_ID),
+    ata: ataFor(owner, mint),
   }));
   const budget = opts?.timeoutMs ?? RPC_READ_TIMEOUT_MS;
   const deadline = Date.now() + budget;
@@ -733,9 +735,7 @@ export async function ensureOwnerAtas(
     connection: Connection,
   ) => Promise<string>,
 ): Promise<PublicKey[]> {
-  const atas = mints.map((mint) =>
-    getAssociatedTokenAddressSync(mint, owner, false, TOKEN_PROGRAM_ID),
-  );
+  const atas = mints.map((mint) => ataFor(owner, mint));
   const tx = new Transaction();
   let need = false;
   for (let i = 0; i < mints.length; i++) {
@@ -748,7 +748,7 @@ export async function ensureOwnerAtas(
           atas[i],
           owner,
           mints[i],
-          TOKEN_PROGRAM_ID,
+          tokenProgramIdForMint(mints[i]),
           ASSOCIATED_TOKEN_PROGRAM_ID,
         ),
       );

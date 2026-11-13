@@ -4,7 +4,7 @@ import { PrivyProvider } from "@privy-io/react-auth";
 import { createSolanaRpc, createSolanaRpcSubscriptions } from "@solana/kit";
 import { useMemo, type ReactNode } from "react";
 import { PrivyErrorBoundary } from "@/components/PrivyErrorBoundary";
-import { privyAppId, privyDevnetEndpoints } from "@/lib/privy-devnet";
+import { privyAppId, privyRpcEndpoints, privySolanaChain } from "@/lib/privy-chain";
 
 /**
  * Outermost client provider. Phantom and Solflare stay on wallet-adapter
@@ -13,7 +13,16 @@ import { privyAppId, privyDevnetEndpoints } from "@/lib/privy-devnet";
 export function PrivyClientProvider({ children }: { children: ReactNode }) {
   const appId = privyAppId();
   const config = useMemo(() => {
-    const { http, ws } = privyDevnetEndpoints();
+    const endpoints = privyRpcEndpoints();
+    const chain = privySolanaChain();
+    const rpcs = endpoints
+      ? {
+          [chain]: {
+            rpc: createSolanaRpc(endpoints.http),
+            rpcSubscriptions: createSolanaRpcSubscriptions(endpoints.ws),
+          },
+        }
+      : {};
     return {
       appearance: {
         walletChainType: "solana-only" as const,
@@ -29,12 +38,7 @@ export function PrivyClientProvider({ children }: { children: ReactNode }) {
         solana: { createOnLogin: "off" as const },
       },
       solana: {
-        rpcs: {
-          "solana:devnet": {
-            rpc: createSolanaRpc(http),
-            rpcSubscriptions: createSolanaRpcSubscriptions(ws),
-          },
-        },
+        rpcs,
       },
       // Dashboard has Solana wallet login on. An empty connector list silences
       // Privy's missing-connectors warning without registering Phantom or

@@ -98,3 +98,35 @@ export type RankResult = {
   error?: string;
   fetchedAt: string;
 };
+
+/** Token-2022 program. Mainnet PreStocks use this, not SPL Token. */
+export const TOKEN_2022_PROGRAM_ID_STR = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+
+/** SPL Token program. USDC and devnet mock mints stay here. */
+export const TOKEN_PROGRAM_ID_STR = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+
+/** Mainnet USDC mint. Not a PreStock and not a price. */
+export const USDC_MAINNET_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
+/** PreStocks raw decimals. UI amount is raw / 10^9 × the Jupiter multiplier. */
+export const PRESTOCK_DECIMALS = 9;
+
+export const USDC_DECIMALS = 6;
+
+const PRESTOCK_MINT_SET = new Set(Object.values(MINTS));
+
+/**
+ * Token program for an ATA.
+ * The eight `MINTS` values are mainnet PreStocks (Token-2022).
+ * Everything else (USDC, devnet mocks, reference mints, tests) is SPL Token.
+ */
+export function tokenProgramForMint(mint: string): string {
+  return PRESTOCK_MINT_SET.has(mint) ? TOKEN_2022_PROGRAM_ID_STR : TOKEN_PROGRAM_ID_STR;
+}
+
+export function nameForMint(mint: string): string | null {
+  for (const [name, value] of Object.entries(MINTS)) {
+    if (value === mint) return name;
+  }
+  return null;
+}

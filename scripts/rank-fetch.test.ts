@@ -105,7 +105,7 @@ test("product fetch skips dead hosts off localhost and calls Jupiter once", asyn
     if (url.includes("/prestocks/products")) {
       return new Response(JSON.stringify({ products: sampleProducts() }), { status: 200 });
     }
-    if (url.includes("lite-api.jup.ag")) {
+    if (url.includes("api.jup.ag")) {
       return new Response("{}", { status: 200 });
     }
     if (url.includes("prestocks.com")) {
@@ -125,7 +125,7 @@ test("product fetch skips dead hosts off localhost and calls Jupiter once", asyn
     assert.equal(calls.some((url) => url.includes("/api/prestocks/live/")), false);
     assert.equal(calls.some((url) => url.includes("prestocks.com")), false);
     assert.equal(calls.filter((url) => url.includes("/prestocks/products")).length, 1);
-    assert.equal(calls.some((url) => url.includes("lite-api.jup.ag")), false);
+    assert.equal(calls.some((url) => url.includes("api.jup.ag")), false);
 
     (globalThis as { window?: Window }).window = {
       location: { hostname: "localhost", origin: "http://localhost:3000" },
@@ -136,11 +136,11 @@ test("product fetch skips dead hosts off localhost and calls Jupiter once", asyn
     const directAt = calls.findIndex((url) => url.includes("prestocks.com"));
     const apiAt = calls.findIndex((url) => url.includes("/prestocks/products"));
     assert.ok(liveAt >= 0 && liveAt < directAt && directAt < apiAt);
-    assert.equal(calls.some((url) => url.includes("lite-api.jup.ag")), false);
+    assert.equal(calls.some((url) => url.includes("api.jup.ag")), false);
 
     calls.length = 0;
     await fetchPrestocksProducts();
-    assert.equal(calls.filter((url) => url.includes("lite-api.jup.ag")).length, 1);
+    assert.equal(calls.filter((url) => url.includes("api.jup.ag")).length, 1);
     const firstLive = calls.findIndex((url) => url.includes("/api/prestocks/live/"));
     const firstDirect = calls.findIndex((url) => url.includes("prestocks.com"));
     const firstApi = calls.findIndex((url) => url.includes("/prestocks/products"));
@@ -301,15 +301,15 @@ test("jupiter alone lists the eight names, and no jupiter or cache is an empty e
     globalThis.localStorage = store;
     try {
       const fromCache = await fetchPrestocksProducts(emptyJupPrices(cachedAt));
-      assert.equal(fromCache.dataSource, "jupiter_only");
-      assert.equal(fromCache.products.length, 8);
+      assert.equal(fromCache.dataSource, "none");
+      assert.equal(fromCache.products.length, 0);
       assert.equal(
         fromCache.products.find((row) => row.name === "Anthropic")?.token_price_usd,
-        80,
+        undefined,
       );
       assert.equal(
         fromCache.products.find((row) => row.name === "Kalshi")?.premium_pct,
-        null,
+        undefined,
       );
     } finally {
       if (prevStorage === undefined) {

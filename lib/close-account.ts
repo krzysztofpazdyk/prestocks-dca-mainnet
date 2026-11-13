@@ -47,6 +47,7 @@ export function closeAccountUi(input: {
 export function modeOfConfig(cfg: UserConfigData | null | undefined): AccountMode {
   if (!cfg) return "onboarding";
   if (cfg.legacy === true || cfg.size === 59) return "legacy";
+  if (cfg.size === 314) return "card";
   if (cfg.size === 305 && cfg.legacy === false && cfg.card?.cardVersion === 1) return "card";
   if (cfg.card?.cardVersion === 1 && cfg.legacy === false) return "card";
   return accountMode(
