@@ -15,7 +15,8 @@ import {
 } from "@/lib/connect-wallet";
 import { rpcUrl } from "@/lib/predca";
 import { PredcaProvider } from "@/lib/hooks/usePredca";
-import { privyAppId } from "@/lib/privy-devnet";
+import { configIssueMessage, mainnetConfigIssue } from "@/lib/cluster";
+import { privyAppId } from "@/lib/privy-chain";
 import { PrivyWalletBridge } from "@/components/PrivyWalletBridge";
 import {
   RUNTIME_CONFIG_TIMEOUT_MS,
@@ -47,6 +48,19 @@ function useRuntimeConfigReady(): boolean {
 }
 
 export function SolanaWalletProvider({ children }: { children: ReactNode }) {
+  const issue = mainnetConfigIssue();
+  if (issue) {
+    return (
+      <div className="mx-auto max-w-xl space-y-2 px-4 py-10 text-sm">
+        <p className="text-[#fbbf24]">{configIssueMessage(issue, "pl")}</p>
+        <p className="text-[#e8eef5]">{configIssueMessage(issue, "en")}</p>
+      </div>
+    );
+  }
+  return <SolanaWalletReady>{children}</SolanaWalletReady>;
+}
+
+function SolanaWalletReady({ children }: { children: ReactNode }) {
   const configReady = useRuntimeConfigReady();
   const endpoint = useMemo(() => rpcUrl(), []);
   const privyOn = privyAppId().length > 0;

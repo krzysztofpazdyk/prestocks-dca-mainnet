@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useI18n, type Locale } from "@/lib/i18n";
 import { ConnectWalletButton } from "@/components/ConnectWalletButton";
+import { networkBadgeLabel } from "@/lib/cluster";
 import { useIsClient } from "@/lib/hooks/useIsClient";
 
 function LocaleBtn({
@@ -78,6 +79,9 @@ export function Nav() {
           </nav>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
+          <span className="rounded border border-[#1e2633] px-2 py-0.5 text-[10px] font-semibold tracking-wider text-[#8b95a8]">
+            {networkBadgeLabel()}
+          </span>
           <div className="hidden sm:flex items-center gap-2">
             <div
               className="flex items-center gap-0.5 rounded border border-[#1e2633] bg-[#0c0e12] p-0.5"

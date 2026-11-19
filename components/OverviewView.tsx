@@ -18,6 +18,11 @@ import {
   type JupPrices,
 } from "@/lib/jup-prices";
 import { priceRows, type PriceRowFlag } from "@/lib/price-rows";
+import { isMainnetCluster } from "@/lib/cluster";
+import { proposeMainnetTrio } from "@/lib/exclude-flags";
+import { readExclusions } from "@/lib/exclusions";
+import { readRiskAck } from "@/lib/risk-ack";
+import { MainnetPanels } from "@/components/MainnetPanels";
 import {
   DUST,
   pnlSummary,
@@ -132,11 +137,14 @@ type TopPick = {
 
 type RankView = {
   top3: TopPick[];
+  /** Ranked names beyond the shown trio, so an excluded name can be skipped. */
+  pool: Array<Pick<TopPick, "name" | "deadline_at" | "deadline_invalid">>;
   title: string | null;
   subtitle: string | null;
 };
 
 function rankView(result: RankResult): RankView {
+  const ranked = result.scores.length > result.top3.length ? result.scores : result.top3;
   return {
     top3: result.top3.slice(0, 3).map((row) => ({
       name: row.name,
@@ -144,6 +152,11 @@ function rankView(result: RankResult): RankView {
       priceNow: row.token_price_usd,
       premiumPct: Number.isFinite(row.premium_pct) ? row.premium_pct : null,
       premiumSource: row.premium_source,
+      deadline_at: row.deadline_at,
+      deadline_invalid: row.deadline_invalid,
+    })),
+    pool: ranked.map((row) => ({
+      name: row.name,
       deadline_at: row.deadline_at,
       deadline_invalid: row.deadline_invalid,
     })),
@@ -608,8 +621,32 @@ export function OverviewView() {
         showPurchase({ key: "msg.noRecs" });
         return;
       }
-
-      const tokenNames = buyable.slice(0, 3).map((r) => r.name);
+      const pool = filterPastDeadline(active?.pool?.length ? active.pool : top3, Date.now());
+      const rankedNames = pool.map((row) => row.name);
+      const tokenNames = isMainnetCluster()
+        ? proposeMainnetTrio(rankedNames, predca.config?.excludeFlags ?? 0, readExclusions())
+        : buyable.slice(0, 3).map((row) => row.name);
+      if (tokenNames.length < 3) {
+        setPurchaseTone("fail");
+        showPurchase({ key: "msg.noRecs" });
+        return;
+      }
+      if (isMainnetCluster()) {
+        const store = typeof localStorage === "undefined" ? null : localStorage;
+        if (!ownerBase58 || !readRiskAck(store, ownerBase58)) {
+          setPurchaseTone("fail");
+          showPurchase({ key: "mainnet.risksNeedAck" });
+          return;
+        }
+        const priceMissing =
+          predca.jupPrices.source === "unavailable" ||
+          tokenNames.some((name) => predca.jupPrices.quotes[name]?.usdPrice == null);
+        if (priceMissing) {
+          setPurchaseTone("fail");
+          showPurchase({ key: "mainnet.priceUnavailable" });
+          return;
+        }
+      }
       // LS is SoT for intended amount (sync on-chain before simulate_buy_v2 when dirty).
       const intendedAmount = resolvePurchaseAmount(predca.weeklyBudgetUsd, ownerBase58);
 
@@ -917,6 +954,7 @@ export function OverviewView() {
 
   return (
     <div className="space-y-5">
+      {isMainnetCluster() ? <MainnetPanels owner={ownerBase58} /> : null}
       {predca.accountUpdating ? (
         <p className="rounded border border-[#fbbf2444] bg-[#141820] px-4 py-3 text-sm leading-relaxed text-[#fbbf24]">
           {t("account.updating")}
@@ -937,7 +975,7 @@ export function OverviewView() {
             {t("predca.title")}
           </h2>
           <div className="flex flex-wrap items-center gap-2">
-            {connected && publicKey && (
+            {connected && publicKey && !isMainnetCluster() && (
               <button
                 type="button"
                 onClick={() => void onClaimFaucet()}
@@ -1550,6 +1588,9 @@ function PricesPanel({
         <h2 className="text-[11px] uppercase tracking-[0.15em] text-[#a78bfa]">
           {t("prices.panelTitle")}
         </h2>
+        {isMainnetCluster() ? (
+          <p className="mt-2 text-xs leading-relaxed text-[#e8eef5]">{t("mainnet.feeDisclosure")}</p>
+        ) : null}
         <button
           type="button"
           onClick={onRefresh}

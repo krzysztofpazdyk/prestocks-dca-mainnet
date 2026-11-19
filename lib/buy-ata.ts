@@ -1,9 +1,8 @@
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
-  getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
+import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
 import {
   PublicKey,
   Transaction,
@@ -48,7 +47,7 @@ export class SignatureNotConfirmedError extends Error {
 }
 
 export function ownerAtaAddress(owner: PublicKey, mint: PublicKey): PublicKey {
-  return getAssociatedTokenAddressSync(mint, owner, false, TOKEN_PROGRAM_ID);
+  return ataFor(owner, mint);
 }
 
 /** Indexes whose account is absent. `true` means the account already exists. */
@@ -76,7 +75,7 @@ export function ataCreateInstructions(
         ownerAtaAddress(owner, mint),
         owner,
         mint,
-        TOKEN_PROGRAM_ID,
+        tokenProgramIdForMint(mint),
         ASSOCIATED_TOKEN_PROGRAM_ID,
       ),
     );

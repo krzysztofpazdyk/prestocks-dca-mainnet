@@ -28,7 +28,7 @@ import {
 import { TxNotice } from "@/components/TxNotice";
 import { translate, useI18n } from "@/lib/i18n";
 import { getLocaleSnapshot } from "@/lib/locale-store";
-import { PRIVY_SOLANA_CHAIN, privyAppId } from "@/lib/privy-devnet";
+import { privyAppId, privySolanaChain } from "@/lib/privy-chain";
 import {
   beginPrivySign,
   endPrivySign,
@@ -196,7 +196,7 @@ export function PrivyWalletBridge({ children }: { children: ReactNode }) {
           const { signedTransaction } = await signTransactionRef.current({
             transaction: serialized,
             wallet,
-            chain: PRIVY_SOLANA_CHAIN,
+            chain: privySolanaChain(),
             options: {
               uiOptions: privySignSuccessUi(getLocaleSnapshot()),
             },

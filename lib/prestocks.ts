@@ -1,7 +1,8 @@
 /**
  * Live PreStocks public APIs (no keys) — the ranking input when Grok is absent.
  * Prefer same-origin /api/prestocks/live (next dev) so CORS cannot block
- * prestocks.com. Then direct → DCA API → session → Jupiter only, else no data.
+ * prestocks.com. Then direct → DCA API → Jupiter only, else no data.
+ * Live prices are not written to sessionStorage.
  */
 
 import {
@@ -15,11 +16,10 @@ import {
   ipoPremiumPct,
   premiumBasisUsd,
   quoteByName,
-  readJupPriceCache,
   type JupPrices,
   type JupQuote,
 } from "@/lib/jup-prices";
-import { canUseSameOriginJevProxy, dcaApiBase, SS_PRODUCTS } from "@/lib/keys";
+import { canUseSameOriginJevProxy, dcaApiBase } from "@/lib/keys";
 import { ensureRuntimeConfig } from "@/lib/runtime-config";
 import {
   MINTS,
@@ -145,13 +145,6 @@ function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-function positivePrice(v: unknown): number | null {
-  if (typeof v === "boolean" || v == null || v === "") return null;
-  const n = Number(v);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return n;
-}
-
 /** Live Jupiter when any name has it. Otherwise there is no premium figure. */
 export function summarizePremiumSource(products: PrestocksProduct[]): string {
   if (products.some((p) => p.premium_source === "jupiter_stockdata")) {
@@ -177,7 +170,7 @@ export function buildProducts(
     const m = byMint.get(mint) ?? {};
     const sym = SYMBOL_BY_NAME[name];
     const quote = quotes[name];
-    const tokenPrice = positivePrice(m.tokenPrice) ?? quote?.usdPrice ?? null;
+    const tokenPrice = quote?.usdPrice ?? null;
     const premium = quote ? ipoPremiumPct(quote, now) : null;
     const basis = quote ? premiumBasisUsd(quote, now) : null;
     let premium_pct: number | null;
@@ -228,12 +221,13 @@ export function applyJupPremiums(
   now: number,
   opts?: { replaceTokenPrice?: boolean },
 ): PrestocksProduct[] {
+  void opts;
   return products.map((p) => {
     const q = quoteByName(quotes, p.name);
     if (!q) return p;
     const next: PrestocksProduct = { ...p };
     let changed = false;
-    if (q.usdPrice != null && (opts?.replaceTokenPrice || !(p.token_price_usd != null && p.token_price_usd > 0))) {
+    if (q.usdPrice != null) {
       next.token_price_usd = round6(q.usdPrice);
       changed = true;
     }
@@ -321,25 +315,6 @@ async function fetchViaApiProxy(prices?: Promise<JupPrices>): Promise<{
   }
 }
 
-function readSession(): PrestocksProduct[] | null {
-  try {
-    const raw = sessionStorage.getItem(SS_PRODUCTS);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as PrestocksProduct[];
-    return Array.isArray(parsed) && parsed.length ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeSession(products: PrestocksProduct[]) {
-  try {
-    sessionStorage.setItem(SS_PRODUCTS, JSON.stringify(products));
-  } catch {
-    /* ignore */
-  }
-}
-
 function localLiveProxyUrl(): string | null {
   if (typeof window === "undefined") return null;
   const base = (
@@ -409,7 +384,6 @@ export async function fetchPrestocksProducts(
       };
       if (data.ok && (data.products?.length ?? 0) >= 3) {
         const products = finishProducts(data.products ?? []);
-        writeSession(products);
         return {
           products,
           totals: data.totals,
@@ -431,7 +405,6 @@ export async function fetchPrestocksProducts(
     try {
       const live = await loadLivePrestocks(pricesOnce());
       const products = finishProducts(live.products);
-      writeSession(products);
       return {
         products,
         totals: live.totals,
@@ -453,7 +426,6 @@ export async function fetchPrestocksProducts(
     const proxied = await fetchViaApiProxy(pricesOnce());
     if (proxied && proxied.products.length) {
       const products = finishProducts(proxied.products);
-      writeSession(products);
       return {
         products,
         totals: proxied.totals,
@@ -466,19 +438,6 @@ export async function fetchPrestocksProducts(
     }
   } catch {
     /* continue */
-  }
-
-  const sess = readSession();
-  if (sess) {
-    return {
-      products: finishProducts(sess),
-      totals: null,
-      premiumsSource: "sessionStorage",
-      dataSource: "session",
-      corsError: looksCors,
-      errorPl: null,
-      errorKey: "prestocks.sessionFallback",
-    };
   }
 
   const fromJupiter = await jupiterOnlyQuotes(pricesOnce);
@@ -538,10 +497,7 @@ async function jupiterOnlyQuotes(
     const quotes = quotesWithMarket(jup.quotes);
     if (quotes) return { quotes, fetchedAt: jup.fetchedAt };
   } catch {
-    /* try the cache */
+    return null;
   }
-  const cached = readJupPriceCache();
-  const quotes = quotesWithMarket(cached?.quotes);
-  if (!cached || !quotes) return null;
-  return { quotes, fetchedAt: cached.fetchedAt };
+  return null;
 }

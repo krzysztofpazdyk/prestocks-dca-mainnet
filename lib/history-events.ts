@@ -379,11 +379,11 @@ export function entriesFromLogs(
   if (logs.length === 0) return [];
   const parser = new EventParser(programId, coder());
   const out: HistoryEntry[] = [];
-  let parsed;
+  let parsed: Array<{ name: string; data?: unknown }> = [];
   try {
     parsed = [...parser.parseLogs([...logs])];
   } catch {
-    return [];
+    parsed = [];
   }
   for (const event of parsed) {
     const entry = entryFromBuyEvent(
@@ -395,6 +395,165 @@ export function entriesFromLogs(
     );
     if (entry) out.push(entry);
   }
+  out.push(...buyLegEntriesFromLogs(logs, programId, owner, signature));
+  return out;
+}
+
+const BUY_LEG_DISC = Uint8Array.from([145, 168, 142, 201, 54, 25, 100, 188]);
+const BUY_LEG_BYTES = 130;
+
+function readPubkey(bytes: Uint8Array, offset: number): string {
+  return new PublicKey(bytes.subarray(offset, offset + 32)).toBase58();
+}
+
+/** One `BuyLegExecuted` log line while our program is the current invoke. */
+export function buyLegEntriesFromLogs(
+  logs: readonly string[],
+  programId: PublicKey,
+  owner: string,
+  signature: string,
+): HistoryEntry[] {
+  const want = programId.toBase58();
+  const stack: string[] = [];
+  const out: HistoryEntry[] = [];
+  for (const line of logs) {
+    const invoke = /^Program (\S+) invoke \[\d+\]/.exec(line);
+    if (invoke) {
+      stack.push(invoke[1]);
+      continue;
+    }
+    const done = /^Program (\S+) (?:success|failed)/.exec(line);
+    if (done) {
+      const at = stack.lastIndexOf(done[1]);
+      if (at >= 0) stack.splice(at, 1);
+      else if (stack.length > 0) stack.pop();
+      continue;
+    }
+    if (stack.at(-1) !== want) continue;
+    const data = /^Program data: (.+)$/.exec(line.trim());
+    if (!data) continue;
+    const entry = entryFromBuyLeg(data[1], owner, signature);
+    if (entry) out.push(entry);
+  }
+  return out;
+}
+
+function entryFromBuyLeg(encoded: string, owner: string, signature: string): HistoryEntry | null {
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(Buffer.from(encoded, "base64"));
+  } catch {
+    return null;
+  }
+  if (bytes.length < BUY_LEG_BYTES) return null;
+  for (let i = 0; i < BUY_LEG_DISC.length; i++) {
+    if (bytes[i] !== BUY_LEG_DISC[i]) return null;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 8;
+  const eventOwner = readPubkey(bytes, offset);
+  offset += 32;
+  if (eventOwner !== owner) return null;
+  const runIndex = Number(view.getBigUint64(offset, true));
+  offset += 8;
+  const leg = bytes[offset];
+  offset += 1;
+  const originCode = bytes[offset];
+  offset += 1;
+  if (leg > 2) return null;
+  const mint = readPubkey(bytes, offset);
+  offset += 32;
+  const usdcIn = view.getBigUint64(offset, true);
+  offset += 8;
+  const outRaw = view.getBigUint64(offset, true);
+  offset += 8;
+  offset += 8;
+  const fee = view.getBigUint64(offset, true);
+  offset += 8;
+  const ts = Number(view.getBigInt64(offset, true));
+  offset += 8;
+  const slot = Number(view.getBigUint64(offset, true));
+  const mints = ["", "", ""];
+  const amounts = [BigInt(0), BigInt(0), BigInt(0)];
+  mints[leg] = mint;
+  amounts[leg] = outRaw;
+  return {
+    runIndex,
+    origin: originFromCode(originCode),
+    mints,
+    amounts,
+    usdcEach: usdcIn,
+    feeUsdc: fee,
+    signature,
+    slot,
+    ts,
+    source: "event",
+    priceKnown: false,
+    priceMissing: true,
+  };
+}
+
+function filledLegIndex(entry: HistoryEntry): number {
+  if (entry.mints.length !== 3 || entry.amounts.length !== 3) return -1;
+  const filled = entry.mints
+    .map((mint, index) => (mint.length > 0 ? index : -1))
+    .filter((index) => index >= 0);
+  return filled.length === 1 ? filled[0] : -1;
+}
+
+/**
+ * Three `BuyLegExecuted` rows of one run become one history row.
+ * A full three-mint event is left as it is. Prices are not copied.
+ */
+export function foldBuyLegEntries(entries: readonly HistoryEntry[]): HistoryEntry[] {
+  const out: HistoryEntry[] = [];
+  const open = new Map<number, HistoryEntry>();
+  for (const entry of entries) {
+    const leg = filledLegIndex(entry);
+    if (leg < 0) {
+      out.push(entry);
+      continue;
+    }
+    const current = open.get(entry.runIndex);
+    if (current && current.mints[leg] === entry.mints[leg]) continue;
+    if (!current || (current.mints[leg].length > 0 && current.mints[leg] !== entry.mints[leg])) {
+      if (current) out.push(current);
+      open.set(entry.runIndex, {
+        ...entry,
+        mints: [...entry.mints],
+        amounts: [...entry.amounts],
+        priceKnown: false,
+        priceMissing: true,
+      });
+      continue;
+    }
+    const mints = [...current.mints];
+    const amounts = [...current.amounts];
+    mints[leg] = entry.mints[leg];
+    amounts[leg] = entry.amounts[leg];
+    const next: HistoryEntry = {
+      ...current,
+      mints,
+      amounts,
+      usdcEach: current.usdcEach > BigInt(0) ? current.usdcEach : entry.usdcEach,
+      feeUsdc: (current.feeUsdc ?? BigInt(0)) + (entry.feeUsdc ?? BigInt(0)),
+      signature: entry.slot >= current.slot ? entry.signature : current.signature,
+      slot: Math.max(current.slot, entry.slot),
+      ts: Math.max(current.ts, entry.ts),
+      origin: current.origin ?? entry.origin,
+      priceKnown: false,
+      priceMissing: true,
+    };
+    delete next.prices;
+    const complete = mints.filter((mint) => mint.length > 0).length === 3;
+    if (complete) {
+      open.delete(entry.runIndex);
+      out.push(next);
+    } else {
+      open.set(entry.runIndex, next);
+    }
+  }
+  for (const row of open.values()) out.push(row);
   return out;
 }
 

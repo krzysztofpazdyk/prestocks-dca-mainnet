@@ -1,14 +1,18 @@
 /**
  * Jupiter Price API v3 for the 8 mainnet PreStock mints plus SpaceX reference mints.
- * One unauthenticated request. Failures return cache or empty quotes — never throw.
+ * One unauthenticated request. A live read stays in memory for at most 30 seconds.
+ * Failures return null prices (`unavailable`) and never throw. No localStorage prices.
  * Always read `usdPrice` (UI unit). Never `scaledUiConfig.usdPricePrescaled`.
  * SpaceX reference prices are SPCXx / SPCX `usdPrice` (already post 5:1 split).
  */
 
+import { effectiveUiMultiplier, uiMultiplierFromMintAccount } from "@/lib/scaled-ui";
 import { MINTS, REFERENCE_MINTS } from "@/lib/universe";
 
-export const JUP_PRICE_DEFAULT = "https://lite-api.jup.ag/price/v3";
+export const JUP_PRICE_DEFAULT = "https://api.jup.ag/price/v3";
 export const JUP_CACHE_KEY = "noir3.predca.jupPrices.v2";
+/** Display cache only. Never written to localStorage or sessionStorage. */
+export const JUP_MEMORY_MAX_AGE_MS = 30_000;
 export const JUP_RETRY_MS = 2000;
 export const JUP_TIMEOUT_MS = 8000;
 
@@ -21,7 +25,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const STOCK_DATA_MAX_AGE_MS = 72 * 60 * 60 * 1000;
 const CACHE_MAX_AGE_MS = 7 * DAY_MS;
 const JUMP_PCT = 0.3;
-const CONFIRM_PCT = 0.02;
 const PREMIUM_ABS_MAX = 80;
 const LOW_LIQUIDITY_USD = 20_000;
 
@@ -40,12 +43,16 @@ export type JupQuote = {
   refBackupUpdatedAt: number | null;
   liquidityUsd: number | null;
   multiplierChange: boolean;
+  /** Jupiter scaledUiConfig effective multiplier. 1 when the extension is absent. */
+  uiMultiplier?: number;
+  /** True only when this response included `scaledUiConfig`. A mint RPC read may fill the rest. */
+  scaledUiFromJupiter?: boolean;
 };
 
 export type JupPrices = {
   quotes: Record<string, JupQuote>;
   fetchedAt: number;
-  source: "live" | "cache";
+  source: "live" | "cache" | "unavailable";
   suspect: string[];
   /** Names whose usdPrice was kept from a cache younger than 7 days. */
   carried: string[];
@@ -56,6 +63,7 @@ export type JupPrices = {
 export type JupStorage = {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
 };
 
 export type FetchJupOptions = {
@@ -171,6 +179,8 @@ function blankQuote(name: string, mint: string): JupQuote {
     refBackupUpdatedAt: null,
     liquidityUsd: null,
     multiplierChange: false,
+    uiMultiplier: 1,
+    scaledUiFromJupiter: false,
   };
 }
 
@@ -199,7 +209,45 @@ function parseOne(name: string, mint: string, row: unknown, now: number): JupQuo
     refBackupUpdatedAt: null,
     liquidityUsd: finiteNonNeg(rec.liquidity),
     multiplierChange: multiplierChanging(rec.scaledUiConfig, now),
+    uiMultiplier: effectiveUiMultiplier(rec.scaledUiConfig, now),
+    scaledUiFromJupiter:
+      rec.scaledUiConfig != null && typeof rec.scaledUiConfig === "object",
   };
+}
+
+/**
+ * When Jupiter omitted `scaledUiConfig`, read the mint account once.
+ * The shared 30s price cache is not rewritten.
+ */
+export async function applyMintUiMultipliers(
+  prices: JupPrices,
+  readMint: (mint: string) => Promise<Uint8Array | null>,
+  nowSec = Math.floor(Date.now() / 1000),
+): Promise<JupPrices> {
+  const quotes: Record<string, JupQuote> = {};
+  await Promise.all(
+    Object.entries(prices.quotes).map(async ([name, quote]) => {
+      if (quote.scaledUiFromJupiter) {
+        quotes[name] = quote;
+        return;
+      }
+      let data: Uint8Array | null = null;
+      try {
+        data = await readMint(quote.mint);
+      } catch {
+        data = null;
+      }
+      if (!data) {
+        quotes[name] = quote;
+        return;
+      }
+      quotes[name] = {
+        ...quote,
+        uiMultiplier: uiMultiplierFromMintAccount(data, nowSec),
+      };
+    }),
+  );
+  return { ...prices, quotes };
 }
 
 /** Quotes for every universe name. Unknown mints (OURA, xAI) are ignored. */
@@ -395,73 +443,16 @@ function priceAtFromCache(
   return out;
 }
 
-function writeJupPriceCache(
-  quotes: Record<string, JupQuote>,
-  fetchedAt: number,
-  priceAt: Record<string, number>,
-  storage: JupStorage | null,
-) {
+/** Drop a leftover price blob. Display never reads it back. */
+function forgetStoredPrices(storage: JupStorage | null | undefined): void {
   if (!storage) return;
+  const drop = (storage as { removeItem?: (key: string) => void }).removeItem;
+  if (typeof drop !== "function") return;
   try {
-    storage.setItem(
-      JUP_CACHE_KEY,
-      JSON.stringify({ quotes, fetchedAt, priceAt }),
-    );
+    drop.call(storage, JUP_CACHE_KEY);
   } catch {
-    /* quota / private mode */
+    /* private mode */
   }
-}
-
-function cachePrices(cached: CachedJup): JupPrices {
-  return {
-    quotes: cached.quotes,
-    fetchedAt: cached.fetchedAt,
-    source: "cache",
-    suspect: [],
-    carried: [],
-    carriedAt: cached.priceAt,
-  };
-}
-
-/**
- * A 200 that omits a mint must not erase a price we already cached (< 7 days).
- * Carried names are "last read" even when the rest of the response is live.
- */
-function carryMissingPrices(
-  quotes: Record<string, JupQuote>,
-  cached: CachedJup | null,
-  now: number,
-): { quotes: Record<string, JupQuote>; carried: string[]; carriedAt: Record<string, number> } {
-  if (!cached) return { quotes, carried: [], carriedAt: {} };
-  const carried: string[] = [];
-  const carriedAt: Record<string, number> = {};
-  const next = { ...quotes };
-  for (const name of Object.keys(next)) {
-    const fresh = next[name];
-    const prev = cached.quotes[name];
-    if (fresh?.usdPrice == null && prev?.usdPrice != null) {
-      const seen = cached.priceAt[name] ?? cached.fetchedAt;
-      if (!(Number.isFinite(seen) && now - seen <= CACHE_MAX_AGE_MS)) continue;
-      next[name] = prev;
-      carried.push(name);
-      carriedAt[name] = seen;
-    }
-  }
-  return { quotes: next, carried, carriedAt };
-}
-
-function stampPriceAt(
-  quotes: Record<string, JupQuote>,
-  carriedAt: Record<string, number>,
-  now: number,
-): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const [name, quote] of Object.entries(quotes)) {
-    if (quote?.usdPrice == null) continue;
-    const kept = carriedAt[name];
-    out[name] = kept != null && Number.isFinite(kept) ? kept : now;
-  }
-  return out;
 }
 
 async function fetchJupOnce(
@@ -491,75 +482,52 @@ async function fetchJupOnce(
   }
 }
 
-function closeEnough(a: number, b: number): boolean {
-  return relativeMove(a, b) <= CONFIRM_PCT;
+let memoryPrices: { at: number; value: JupPrices } | null = null;
+
+function unavailablePrices(now: number): JupPrices {
+  return {
+    quotes: parseJupResponse(null, now),
+    fetchedAt: now,
+    source: "unavailable",
+    suspect: [],
+    carried: [],
+  };
 }
 
 /**
- * One request for the 8 PreStock mints and the SpaceX reference mints.
- * A >30% jump vs a <24h cache is retried once after 2s.
- * Timeout, HTTP error, or bad JSON returns cache (max 7 days) or null prices.
+ * One /price/v3 request. A successful read stays in memory for 30 seconds.
+ * Callers that pass `storage` always hit the network and never fill that memory.
+ * A failed read is null prices. It does not return memory, localStorage, or an older quote.
  */
 export async function fetchJupPrices(opts?: FetchJupOptions): Promise<JupPrices> {
   const now = opts?.now?.() ?? Date.now();
-  const storage =
-    opts && "storage" in opts ? (opts.storage ?? null) : defaultStorage();
-  const cached = readJupPriceCache(now, storage);
+  const isolated = opts != null && Object.prototype.hasOwnProperty.call(opts, "storage");
+  forgetStoredPrices(isolated ? opts?.storage : defaultStorage());
+  if (
+    !isolated &&
+    memoryPrices &&
+    memoryPrices.value.source === "live" &&
+    now - memoryPrices.at <= JUP_MEMORY_MAX_AGE_MS &&
+    now >= memoryPrices.at
+  ) {
+    return memoryPrices.value;
+  }
   const fetchImpl = opts?.fetchImpl ?? fetch;
   const timeoutMs = opts?.timeoutMs ?? JUP_TIMEOUT_MS;
-  const sleep =
-    opts?.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const url = jupPriceUrl();
-
-  let raw: unknown;
+  void opts?.sleep;
   try {
-    raw = await fetchJupOnce(url, fetchImpl, timeoutMs);
+    const raw = await fetchJupOnce(url, fetchImpl, timeoutMs);
+    const value: JupPrices = {
+      quotes: parseJupResponse(raw, now),
+      fetchedAt: now,
+      source: "live",
+      suspect: [],
+      carried: [],
+    };
+    if (!isolated) memoryPrices = { at: now, value };
+    return value;
   } catch {
-    return cached ? cachePrices(cached) : emptyJupPrices(now);
+    return unavailablePrices(now);
   }
-
-  const quotes = parseJupResponse(raw, now);
-  const suspect: string[] = [];
-  const jumped = cached
-    ? Object.keys(quotes).filter(
-        (name) => checkJump(cached.quotes[name], quotes[name], cached.fetchedAt, now) === "suspect",
-      )
-    : [];
-
-  if (jumped.length > 0) {
-    await sleep(JUP_RETRY_MS);
-    try {
-      const raw2 = await fetchJupOnce(url, fetchImpl, timeoutMs);
-      const second = parseJupResponse(raw2, now);
-      for (const name of jumped) {
-        const firstPx = quotes[name]?.usdPrice;
-        const secondPx = second[name]?.usdPrice;
-        if (firstPx != null && secondPx != null && closeEnough(firstPx, secondPx)) {
-          quotes[name] = second[name];
-        } else if (cached?.quotes[name]) {
-          quotes[name] = cached.quotes[name];
-          suspect.push(name);
-        } else {
-          suspect.push(name);
-        }
-      }
-    } catch {
-      for (const name of jumped) {
-        if (cached?.quotes[name]) quotes[name] = cached.quotes[name];
-        suspect.push(name);
-      }
-    }
-  }
-
-  const carriedIn = carryMissingPrices(quotes, cached, now);
-  const priceAt = stampPriceAt(carriedIn.quotes, carriedIn.carriedAt, now);
-  writeJupPriceCache(carriedIn.quotes, now, priceAt, storage);
-  return {
-    quotes: carriedIn.quotes,
-    fetchedAt: now,
-    source: "live",
-    suspect,
-    carried: carriedIn.carried,
-    carriedAt: carriedIn.carriedAt,
-  };
 }

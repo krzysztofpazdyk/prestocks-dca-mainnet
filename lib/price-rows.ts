@@ -29,7 +29,7 @@ export type PricePanelRow = {
 export function priceRows(
   quotes: Record<string, JupQuote>,
   now: number,
-  source: { source: "live" | "cache"; suspect: string[]; carried?: string[] },
+  source: { source: "live" | "cache" | "unavailable"; suspect: string[]; carried?: string[] },
 ): PricePanelRow[] {
   const names = Object.keys(MINTS).sort((a, b) => a.localeCompare(b, "en"));
   const carried = source.carried ?? [];

@@ -44,7 +44,7 @@ import {
   type SettleSnapshot,
 } from "@/lib/connect-picker";
 import { clearStatusAuthCache } from "@/lib/keeper-client";
-import { privyAppId } from "@/lib/privy-devnet";
+import { privyAppId } from "@/lib/privy-chain";
 import { hasSolanaEmbeddedWallet } from "@/lib/privy-user";
 import {
   PRIVY_WALLET_ICON,

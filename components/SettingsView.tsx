@@ -70,6 +70,7 @@ import {
   writeWeeklyDraft,
 } from "@/lib/weekly-budget";
 import { useAutoWeeklyBuy } from "@/lib/hooks/useAutoWeeklyBuy";
+import { isMainnetCluster } from "@/lib/cluster";
 import { closeAccountUi } from "@/lib/close-account";
 import { useIsClient } from "@/lib/hooks/useIsClient";
 import {
@@ -256,7 +257,7 @@ export function SettingsView() {
       setKeeperHasJevKey(false);
 
       const wallet = publicKey?.toBase58() ?? null;
-      if (wallet) {
+      if (wallet && !isMainnetCluster()) {
         try {
           const status = await keeperPublicStatus(wallet);
           if (cancelled) return;
@@ -403,6 +404,7 @@ export function SettingsView() {
   const chainBusy = predca.txPending || predca.pendingSignature != null;
 
   async function signAndSavePrefs() {
+    if (isMainnetCluster()) return;
     setPrefsSaveMsg(null);
     const owner = publicKey?.toBase58();
     const sign = signMessageRef.current;
@@ -699,6 +701,7 @@ export function SettingsView() {
             {budgetTxNotice(predca.pendingMsg, "pending")}
             {budgetTxNotice(closeDialogError ? null : predca.error, "error")}
             {budgetTxNotice(predca.okMsg, "ok")}
+            {isMainnetCluster() ? null : (
             <div className="border-t border-[#1e2633] pt-4">
               {connected && !autoBuy.statusChecked ? (
                 <p className="text-xs text-[#8b95a8]">{t("settings.prefsLoading")}</p>
@@ -774,6 +777,7 @@ export function SettingsView() {
                 </p>
               ) : null}
             </div>
+            )}
           </div>
 
           {autoConfirmOpen ? (

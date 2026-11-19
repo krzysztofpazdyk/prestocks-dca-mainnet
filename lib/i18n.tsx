@@ -271,6 +271,14 @@ const pl: Dict = {
   "auto.error.predca.6014": "Przepełnienie obliczeń ceny.",
   "auto.error.predca.6015":
     "Kwota tokena zaokrągliła się do zera — cena jest zbyt wysoka względem budżetu.",
+  "auto.error.predca.6016": "Spadek USDC w vaultcie nie zgadza się z kwotą nogi.",
+  "auto.error.predca.6017": "Trwa inny zakup. Dokończ go albo poczekaj.",
+  "auto.error.predca.6018": "Ta noga jest już kupiona.",
+  "auto.error.predca.6019": "Numer nogi musi być 0, 1 albo 2.",
+  "auto.error.predca.6020": "Ten zakup nie pasuje do otwartego runu.",
+  "auto.error.predca.6021": "Najpierw wstrzymaj zakupy, potem zamknij konfigurację.",
+  "auto.error.predca.6022": "Ten token nie jest na liście PreStocks.",
+  "auto.error.predca.6023": "Otwarty zakup jest starszy niż 24 godziny.",
   "auto.status.enablePending":
     "Automat zakupów jeszcze kończy włączanie. Zaczekaj — nie wysyłaj drugiego włączenia.",
   "auto.status.enableUnknown":
@@ -515,6 +523,33 @@ const pl: Dict = {
   "prestocks.corsProxy": "CORS zablokował prestocks.com w przeglądarce — użyto proxy API.",
   "prestocks.sessionFallback": "Nie udało się pobrać live PreStocks (CORS/sieć). Pokazuję ostatni udany fetch z tej sesji.",
   "prestocks.snapshotError": "Błąd PreStocks: {detail}. Brak danych.",
+
+  "mainnet.feeDisclosure":
+    "Tokeny PreStocks pobierają 1% opłaty przy każdym transferze, także przy zakupie (już uwzględnione w liczbie tokenów) i przy późniejszej sprzedaży lub przelewie.",
+  "mainnet.risksTitle": "Ryzyka",
+  "mainnet.risksBody":
+    "Emitent PreStocks może wstrzymać transfery tokenów (pause) oraz ma stałego delegata (permanent delegate), który może przenieść lub spalić tokeny z każdego konta. Opłatę transferową emitent może zmienić.",
+  "mainnet.risksAck": "Rozumiem",
+  "mainnet.risksNeedAck": "Zaznacz „Rozumiem” przy ryzykach, zanim kupisz.",
+  "mainnet.rentTitle": "Koszt założenia konta (zwrotny)",
+  "mainnet.rentNote": "wraca w całości przy zamknięciu konta",
+  "mainnet.activate": "Aktywuj token",
+  "mainnet.activateHint": "{sol} SOL/token, wraca przy zamknięciu pustego konta tokena",
+  "mainnet.closeEmpty": "Zamknij puste konta tokenów",
+  "mainnet.closeBlocked":
+    "Konto tokena ma saldo — zamknięcie jest niedostępne, aż saldo spadnie do zera.",
+  "mainnet.priceUnavailable": "Cena niedostępna",
+  "mainnet.autoRunning": "Trwa zakup automatyczny. Spróbuj później.",
+  "mainnet.slippage": "Cena zmieniła się bardziej niż dopuszczalne — spróbuj ponownie",
+  "mainnet.paused": "Zakupy są chwilowo wstrzymane",
+  "mainnet.partial": "Zakup częściowy",
+  "mainnet.progress": "{done}/3 tokenów kupione",
+  "mainnet.retry": "Ponów brakujące",
+  "mainnet.previewTitle": "Podgląd zakupu",
+  "mainnet.sign": "Podpisz",
+  "mainnet.networkFee": "Opłata sieciowa",
+  "mainnet.ataRent": "Kaucja konta tokena",
+  "mainnet.feeIncluded": "zawiera 1% opłaty transferowej PreStocks",
 };
 
 const en: Dict = {
@@ -757,6 +792,14 @@ const en: Dict = {
   "auto.error.predca.6014": "The price math overflowed.",
   "auto.error.predca.6015":
     "The token amount rounded to zero. The price is too high for this budget.",
+  "auto.error.predca.6016": "The vault USDC decrease does not match the leg amount.",
+  "auto.error.predca.6017": "Another purchase is still open. Finish it or wait.",
+  "auto.error.predca.6018": "This leg is already bought.",
+  "auto.error.predca.6019": "The leg index must be 0, 1, or 2.",
+  "auto.error.predca.6020": "This purchase does not match the open run.",
+  "auto.error.predca.6021": "Pause purchases before closing the configuration.",
+  "auto.error.predca.6022": "This token is not on the PreStocks list.",
+  "auto.error.predca.6023": "The open purchase is older than 24 hours.",
   "auto.status.enablePending":
     "The purchase service is still finishing enable. Wait — don't send a second enable.",
   "auto.status.enableUnknown":
@@ -1001,6 +1044,33 @@ const en: Dict = {
   "prestocks.corsProxy": "CORS blocked prestocks.com in the browser — used the API proxy.",
   "prestocks.sessionFallback": "Could not fetch live PreStocks (CORS/network). Showing the last successful fetch from this session.",
   "prestocks.snapshotError": "PreStocks error: {detail}. No data.",
+
+  "mainnet.feeDisclosure":
+    "PreStocks tokens charge a 1% fee on every transfer, including the purchase (already included in the token amount) and any later sale or transfer.",
+  "mainnet.risksTitle": "Risks",
+  "mainnet.risksBody":
+    "The PreStocks issuer can pause token transfers and has a permanent delegate that can move or burn tokens from any account. The issuer can change the transfer fee.",
+  "mainnet.risksAck": "I understand",
+  "mainnet.risksNeedAck": "Tick “I understand” on the risks before you buy.",
+  "mainnet.rentTitle": "Account setup cost (refundable)",
+  "mainnet.rentNote": "comes back in full when the account is closed",
+  "mainnet.activate": "Activate token",
+  "mainnet.activateHint": "{sol} SOL/token, returned when the empty token account is closed",
+  "mainnet.closeEmpty": "Close empty token accounts",
+  "mainnet.closeBlocked":
+    "The token account has a balance — closing stays unavailable until the balance is zero.",
+  "mainnet.priceUnavailable": "Price unavailable",
+  "mainnet.autoRunning": "An automatic purchase is in progress. Try again later.",
+  "mainnet.slippage": "The price moved more than allowed — try again",
+  "mainnet.paused": "Purchases are paused for now",
+  "mainnet.partial": "Partial purchase",
+  "mainnet.progress": "{done}/3 tokens bought",
+  "mainnet.retry": "Retry missing",
+  "mainnet.previewTitle": "Buy preview",
+  "mainnet.sign": "Sign",
+  "mainnet.networkFee": "Network fee",
+  "mainnet.ataRent": "Token account deposit",
+  "mainnet.feeIncluded": "includes the 1% PreStocks transfer fee",
 };
 
 const dictionaries: Record<Locale, Dict> = { pl, en };

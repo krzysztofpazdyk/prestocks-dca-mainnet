@@ -6,6 +6,11 @@
 
 import { BN } from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
+import {
+  MAINNET_USER_CONFIG_LEN,
+  decodeMainnetCard,
+  type MainnetCard,
+} from "@/lib/mainnet-card";
 
 /** sha256("account:UserConfig")[0..8], unchanged across the 59 → 305 growth. */
 export const USER_CONFIG_DISC = Uint8Array.from([
@@ -15,6 +20,7 @@ export const USER_CONFIG_DISC = Uint8Array.from([
 export const LEGACY_USER_CONFIG_LEN = 59;
 export const CARD_USER_CONFIG_LEN = 305;
 export const CARD_VERSION = 1;
+export { MAINNET_USER_CONFIG_LEN };
 
 /** 1 = automatic purchase, 2 = manual purchase. */
 export const ORIGIN_AUTO = 1;
@@ -55,6 +61,8 @@ export type DecodedUserConfig = {
   bump: number;
   vaultBump: number;
   card?: UserCard;
+  /** Present only on the 314-byte mainnet account. */
+  mainnet?: MainnetCard;
 };
 
 function viewOf(data: Uint8Array): DataView {
@@ -85,11 +93,16 @@ function assertDisc(data: Uint8Array): void {
 }
 
 /**
- * 59 bytes → legacy. 305 bytes with `card_version == 1` → card.
- * Any other length throws. A 305-byte account with another card version throws.
+ * 59 bytes → legacy. 305 bytes with `card_version == 1` → devnet card.
+ * 314 bytes → mainnet run card. Any other length throws.
+ * A 305-byte account with another card version throws.
  */
 export function decodeUserConfig(data: Uint8Array): DecodedUserConfig {
-  if (data.length !== LEGACY_USER_CONFIG_LEN && data.length !== CARD_USER_CONFIG_LEN) {
+  if (
+    data.length !== LEGACY_USER_CONFIG_LEN &&
+    data.length !== CARD_USER_CONFIG_LEN &&
+    data.length !== MAINNET_USER_CONFIG_LEN
+  ) {
     throw new UserConfigDecodeError(`UserConfig size ${data.length}`);
   }
   assertDisc(data);
@@ -117,6 +130,9 @@ export function decodeUserConfig(data: Uint8Array): DecodedUserConfig {
     vaultBump,
   };
   if (data.length === LEGACY_USER_CONFIG_LEN) return base;
+  if (data.length === MAINNET_USER_CONFIG_LEN) {
+    return { ...base, legacy: false, mainnet: decodeMainnetCard(data) };
+  }
 
   const cardVersion = data[off];
   off += 1;
@@ -184,6 +200,7 @@ export type AccountMode = "onboarding" | "legacy" | "card";
 export function accountMode(cfg: DecodedUserConfig | null | undefined): AccountMode {
   if (!cfg) return "onboarding";
   if (cfg.legacy || cfg.size === LEGACY_USER_CONFIG_LEN) return "legacy";
+  if (cfg.size === MAINNET_USER_CONFIG_LEN) return "card";
   if (cfg.size === CARD_USER_CONFIG_LEN && cfg.card?.cardVersion === CARD_VERSION) {
     return "card";
   }

@@ -1,5 +1,12 @@
 import type { NextConfig } from "next";
 import path from "path";
+import { productionLocalRpcError } from "./lib/cluster";
+
+if (productionLocalRpcError(process.env)) {
+  throw new Error(
+    "NEXT_PUBLIC_ALLOW_LOCAL_RPC must not be set when NODE_ENV=production",
+  );
+}
 
 const optionalPrivyModule = path.join(
   __dirname,

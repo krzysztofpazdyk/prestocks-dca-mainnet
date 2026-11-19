@@ -156,8 +156,8 @@ localStorage, sessionStorage i cache na `krzysztofpazdyk.github.io` są wspólne
 | `noir3.predca_weekly_budget_usd.__draft` | sessionStorage |
 | `noir3.predca_mock_portfolio_v1` | localStorage |
 | `noir3.predca.pendingTx.v1.{owner}` | localStorage |
-| `noir3.predca.jupPrices.v1` | localStorage |
 | `noir3.predca_locale` | localStorage, PL/EN |
+| `noir.mainnet.riskAck.v1.{owner}` | localStorage, tylko flaga `1` (bez cen) |
 | `noir3.predca.keeper.session.{owner}` | localStorage (sesja keepera) |
 
 Brak IndexedDB, ciasteczek aplikacji i service workera. Klucze Privy (`privy-*`, ciasteczka SDK) należą do SDK i nie dostają prefiksu `noir3.`.
@@ -168,9 +168,19 @@ Brak IndexedDB, ciasteczek aplikacji i service workera. Klucze Privy (`privy-*`,
 
 ## Phantom / Solflare / Privy
 
-W Phantom lub Solflare ustaw sieć na **Devnet** przed łączeniem. UI Pages jest na `https://api.devnet.solana.com` — Mainnet nie zadziała z tym deployem.
-
 Jeden przycisk **Select Wallet** otwiera listę: Phantom, Solflare i — gdy ustawione jest `NEXT_PUBLIC_PRIVY_APP_ID` — Privy. Puste App ID zostawia tylko Phantom i Solflare.
+
+Sieć portfela jest równa `NEXT_PUBLIC_CLUSTER`: `mainnet` → `solana:mainnet`, w każdym innym przypadku (także brak zmiennej) → `solana:devnet`. Aplikacja nigdy nie wybiera mainnetu sama.
+
+## Mainnet (6.0.0)
+
+To repo (`prestocks-dca-mainnet`) buduje się z `NEXT_PUBLIC_BASE_PATH=/prestocks-dca-mainnet`. Domyślny klaster w kodzie zostaje `devnet`, dopóki build nie ustawi `NEXT_PUBLIC_CLUSTER=mainnet`.
+
+Mainnet wymaga `NEXT_PUBLIC_PREDCA_PROGRAM_ID` (program z briefu) i `NEXT_PUBLIC_RPC_URL`. URL musi być `https` i hostem `*.helius-rpc.com`. Brak albo zły URL pokazuje ekran błędu konfiguracji i nie woła sieci. Klucz w URL jest publiczny (trafia do bundla) — to celowe. Chris zakłada osobny klucz w panelu Helius i ogranicza go przez Allowed Domains do domeny hostingu. Wartości klucza nie commitujemy. `NEXT_PUBLIC_ALLOW_LOCAL_RPC=1` dopuszcza tylko `http://127.0.0.1` i jest błędem buildu produkcyjnego.
+
+Ceny biorą się wyłącznie z Jupiter `/price/v3` (cache tylko w pamięci, co najwyżej 30 s). Zakup ręczny za każdym kliknięciem woła nowy `GET /swap/v2/build`. Portfel użytkownika jest jedynym podpisującym i płatnikiem opłaty. Wysyłka idzie przez RPC (`sendRawTransaction`), nie przez Jupiter `/swap/v2/execute`.
+
+**Privy:** ta sama aplikacja (`NEXT_PUBLIC_PRIVY_APP_ID`). Chris włącza w dashboardzie Privy Solana mainnet i dopisuje domenę hostingu do allowed origins. App Secret nie trafia do repo.
 
 **Privy** jest opcjonalnym trzecim portfelem (e-mail lub Google + wbudowany portfel Solana). To **osobny adres** niż Phantom i Solflare, więc vault Predca jest pusty, dopóki nie użyjesz faucetu Devnet i wpłaty (init + deposit). Przełączenie portfela przełącza właściciela on-chain, vault i keepera. Auto-buy (keeper) układa własny ranking; ręczny zakup na Overview używa listy metryk z UI — to celowo różne ścieżki.
 

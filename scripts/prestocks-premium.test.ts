@@ -38,7 +38,7 @@ test("buildProducts prefers jupiter stock premium and ignores OURA and xAI", () 
   assert.equal(products.some((p) => p.name === "OURA" || p.name === "xAI" || p.mint === XAI_MINT), false);
   const anth = products.find((p) => p.name === "Anthropic");
   assert.ok(anth);
-  assert.equal(anth.token_price_usd, 90);
+  assert.equal(anth.token_price_usd, 80);
   assert.equal(anth.mark_price_usd, 100);
   assert.equal(anth.premium_pct, -20);
   assert.equal(anth.premium_source, "jupiter_stockdata");
@@ -111,7 +111,7 @@ test("applyJupPremiums overwrites premium only when the jupiter premium is usabl
   assert.equal(row.premium_source, "jupiter_stockdata");
   assert.equal(row.mark_price_usd, 100);
   assert.equal(row.premium_pct, -10);
-  assert.equal(row.token_price_usd, 80);
+  assert.equal(row.token_price_usd, 90);
 
   const replaced = applyJupPremiums(base, quotes(90, 100), NOW, {
     replaceTokenPrice: true,

@@ -27,6 +27,9 @@ function memStore(): JupStorage {
     setItem: (k, v) => {
       raw.set(k, v);
     },
+    removeItem: (k: string) => {
+      raw.delete(k);
+    },
   };
 }
 
@@ -324,7 +327,7 @@ test("multiplier change is set for a future or <24h effective time", () => {
   assert.notEqual(ipoPremiumPct(old.OpenAI, NOW), null);
 });
 
-test("a confirmed >30% jump is accepted; an unconfirmed jump keeps cache", async () => {
+test("a live price is accepted in one request, with no cache and no retry", async () => {
   const storage = memStore();
   seed(storage, 100, NOW - 60_000);
   let slept = 0;
@@ -340,18 +343,18 @@ test("a confirmed >30% jump is accepted; an unconfirmed jump keeps cache", async
       slept += 1;
     },
   });
-  assert.equal(slept, 1);
-  assert.equal(confirmed.calls(), 2);
+  assert.equal(slept, 0);
+  assert.equal(confirmed.calls(), 1);
   assert.equal(ok.source, "live");
-  assert.equal(ok.quotes.Anthropic.usdPrice, 141);
+  assert.equal(ok.quotes.Anthropic.usdPrice, 140);
   assert.deepEqual(ok.suspect, []);
   assert.equal(ok.quotes.OpenAI.usdPrice, 110);
+  assert.equal(storage.getItem(JUP_CACHE_KEY), null);
 
   const storage2 = memStore();
   seed(storage2, 100, NOW - 60_000);
   const rejected = scripted([
     { body: bodyFor((name) => liveRow(name === "Anthropic" ? 140 : 110)) },
-    { body: bodyFor((name) => liveRow(name === "Anthropic" ? 100 : 999)) },
   ]);
   const bad = await fetchJupPrices({
     fetchImpl: rejected.fetchImpl,
@@ -359,8 +362,8 @@ test("a confirmed >30% jump is accepted; an unconfirmed jump keeps cache", async
     now: () => NOW,
     sleep: async () => {},
   });
-  assert.equal(bad.quotes.Anthropic.usdPrice, 100);
-  assert.deepEqual(bad.suspect, ["Anthropic"]);
+  assert.equal(bad.quotes.Anthropic.usdPrice, 140);
+  assert.deepEqual(bad.suspect, []);
   assert.equal(bad.quotes.OpenAI.usdPrice, 110);
   assert.equal(bad.source, "live");
 });
@@ -374,7 +377,7 @@ test("checkJump ignores a 30% move and a cache that is 24h old", () => {
   assert.equal(checkJump(undefined, next, NOW, NOW), "ok");
 });
 
-test("jupiter timeout, HTTP 500, and bad JSON return cache and never throw", async () => {
+test("jupiter timeout, HTTP 500, and bad JSON return no price and never throw", async () => {
   for (const fail of ["abort", "throw", "bad-json"] as const) {
     const storage = memStore();
     seed(storage, 77, NOW - 60_000);
@@ -386,9 +389,10 @@ test("jupiter timeout, HTTP 500, and bad JSON return cache and never throw", asy
       timeoutMs: 20,
       sleep: async () => {},
     });
-    assert.equal(got.source, "cache");
-    assert.equal(got.quotes.Anthropic.usdPrice, 77);
+    assert.equal(got.source, "unavailable");
+    assert.equal(got.quotes.Anthropic.usdPrice, null);
     assert.equal(script.calls(), 1);
+    assert.equal(storage.getItem(JUP_CACHE_KEY), null);
   }
   const http = scripted([{ status: 500, body: {} }]);
   const storage = memStore();
@@ -399,8 +403,8 @@ test("jupiter timeout, HTTP 500, and bad JSON return cache and never throw", asy
     now: () => NOW,
     sleep: async () => {},
   });
-  assert.equal(got.source, "cache");
-  assert.equal(got.quotes.SpaceX.usdPrice, 55);
+  assert.equal(got.source, "unavailable");
+  assert.equal(got.quotes.SpaceX.usdPrice, null);
 });
 
 test("no cache on failure yields null prices and does not throw", async () => {
@@ -413,7 +417,7 @@ test("no cache on failure yields null prices and does not throw", async () => {
       throw new Error("should not retry");
     },
   });
-  assert.equal(got.source, "live");
+  assert.equal(got.source, "unavailable");
   assert.ok(Object.values(got.quotes).every((q) => q.usdPrice == null));
   assert.equal(Object.keys(got.quotes).length, 8);
 });
@@ -429,7 +433,7 @@ test("cache older than 7 days is ignored", async () => {
     sleep: async () => {},
   });
   assert.equal(got.quotes.Anthropic.usdPrice, null);
-  assert.equal(got.source, "live");
+  assert.equal(got.source, "unavailable");
   assert.notEqual(got.fetchedAt, NOW - 7 * DAY - 1);
 });
 
@@ -448,7 +452,7 @@ test("price url lists the 8 universe mints, both SpaceX references, and not xAI"
     assert.equal(Object.values(MINTS).includes(REFERENCE_MINTS.SpaceX.backup), false);
     assert.equal(Object.keys(MINTS).length, 8);
     assert.equal(url.includes(XAI_MINT), false);
-    assert.match(url, /^https:\/\/lite-api\.jup\.ag\/price\/v3\?ids=/);
+    assert.match(url, /^https:\/\/api\.jup\.ag\/price\/v3\?ids=/);
   } finally {
     if (prev === undefined) delete process.env.NEXT_PUBLIC_JUP_PRICE_URL;
     else process.env.NEXT_PUBLIC_JUP_PRICE_URL = prev;
@@ -481,13 +485,9 @@ test("a partial Jupiter response keeps a cached price and a later failure still 
   });
   assert.equal(got.source, "live");
   assert.equal(got.quotes.Anthropic.usdPrice, 11);
-  assert.equal(got.quotes.OpenAI.usdPrice, 10);
-  assert.ok(got.carried.includes("OpenAI"));
-  assert.equal(got.carried.includes("Anthropic"), false);
-  const saved = JSON.parse(storage.getItem(JUP_CACHE_KEY) ?? "{}") as {
-    quotes: Record<string, { usdPrice: number | null }>;
-  };
-  assert.equal(saved.quotes.OpenAI.usdPrice, 10);
+  assert.equal(got.quotes.OpenAI.usdPrice, null);
+  assert.deepEqual(got.carried, []);
+  assert.equal(storage.getItem(JUP_CACHE_KEY), null);
 
   const down = await fetchJupPrices({
     fetchImpl: scripted([{ fail: "throw" }]).fetchImpl,
@@ -495,8 +495,8 @@ test("a partial Jupiter response keeps a cached price and a later failure still 
     now: () => NOW,
     sleep: async () => {},
   });
-  assert.notEqual(down.quotes.OpenAI.usdPrice, null);
-  assert.equal(down.quotes.OpenAI.usdPrice, 10);
+  assert.equal(down.source, "unavailable");
+  assert.equal(down.quotes.OpenAI.usdPrice, null);
 });
 
 test("cache v2 keeps SpaceX reference prices and does not read v1", async () => {
@@ -504,22 +504,27 @@ test("cache v2 keeps SpaceX reference prices and does not read v1", async () => 
   const body = bodyFor(() => liveRow(122.05, 167.16));
   body[REFERENCE_MINTS.SpaceX.primary] = refRow(144.46);
   body[REFERENCE_MINTS.SpaceX.backup] = refRow(150);
-  await fetchJupPrices({
+  const live = await fetchJupPrices({
     fetchImpl: scripted([{ body }]).fetchImpl,
     storage,
     now: () => NOW,
     sleep: async () => {},
   });
+  assert.equal(live.source, "live");
+  assert.equal(live.quotes.SpaceX.refUsdPrice, 144.46);
+  assert.equal(live.quotes.SpaceX.refBackupUsdPrice, 150);
+  assert.equal(premiumBasisUsd(live.quotes.SpaceX, NOW), 144.46);
+  assert.equal(storage.getItem(JUP_CACHE_KEY), null);
   const cached = await fetchJupPrices({
     fetchImpl: scripted([{ fail: "throw" }]).fetchImpl,
     storage,
     now: () => NOW,
     sleep: async () => {},
   });
-  assert.equal(cached.source, "cache");
-  assert.equal(cached.quotes.SpaceX.refUsdPrice, 144.46);
-  assert.equal(cached.quotes.SpaceX.refBackupUsdPrice, 150);
-  assert.equal(premiumBasisUsd(cached.quotes.SpaceX, NOW), 144.46);
+  assert.equal(cached.source, "unavailable");
+  assert.equal(cached.quotes.SpaceX.refUsdPrice, null);
+  assert.equal(cached.quotes.SpaceX.refBackupUsdPrice, null);
+  assert.equal(premiumBasisUsd(cached.quotes.SpaceX, NOW), null);
 
   const dirty = memStore();
   const quotes = parseJupResponse(bodyFor(() => liveRow(10)), NOW);
@@ -543,10 +548,11 @@ test("cache v2 keeps SpaceX reference prices and does not read v1", async () => 
     now: () => NOW,
     sleep: async () => {},
   });
+  assert.equal(sanitized.source, "unavailable");
   assert.equal(sanitized.quotes.SpaceX.refUsdPrice, null);
   assert.equal(sanitized.quotes.SpaceX.refUpdatedAt, null);
   assert.equal(sanitized.quotes.SpaceX.refBackupUsdPrice, null);
-  assert.equal(sanitized.quotes.SpaceX.usdPrice, 10);
+  assert.equal(sanitized.quotes.SpaceX.usdPrice, null);
 
   const legacy = memStore();
   legacy.setItem("noir3.predca.jupPrices.v1", storage.getItem(JUP_CACHE_KEY) ?? "");
@@ -621,16 +627,10 @@ test("a carried price expires 7 days after the real read, not the last cache wri
     now: () => now,
     sleep: async () => {},
   });
-  assert.equal(day6.quotes.OpenAI.usdPrice, 10);
-  assert.ok(day6.carried.includes("OpenAI"));
-  assert.equal(day6.carriedAt?.OpenAI, day0);
-  const saved6 = JSON.parse(storage.getItem(JUP_CACHE_KEY) ?? "{}") as {
-    fetchedAt: number;
-    priceAt: Record<string, number>;
-  };
-  assert.equal(saved6.fetchedAt, now);
-  assert.equal(saved6.priceAt.OpenAI, day0);
-  assert.equal(saved6.priceAt.Anthropic, now);
+  assert.equal(day6.quotes.OpenAI.usdPrice, null);
+  assert.equal(day6.carried.includes("OpenAI"), false);
+  assert.equal(day6.quotes.Anthropic.usdPrice, 11);
+  assert.equal(storage.getItem(JUP_CACHE_KEY), null);
 
   now = day0 + 12 * DAY;
   const day12 = await fetchJupPrices({
@@ -656,9 +656,9 @@ test("a carried price expires 7 days after the real read, not the last cache wri
     now: () => NOW,
     sleep: async () => {},
   });
-  assert.equal(fromLegacy.quotes.OpenAI.usdPrice, 7);
-  assert.ok(fromLegacy.carried.includes("OpenAI"));
-  assert.equal(fromLegacy.carriedAt?.OpenAI, seen);
+  assert.equal(fromLegacy.quotes.OpenAI.usdPrice, null);
+  assert.equal(fromLegacy.carried.includes("OpenAI"), false);
+  assert.equal(fromLegacy.quotes.Anthropic.usdPrice, 4);
 
   const overview = readFileSync(
     new URL("../components/OverviewView.tsx", import.meta.url),
