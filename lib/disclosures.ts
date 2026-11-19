@@ -17,9 +17,6 @@ export const RISK_DISCLOSURE_EN =
 
 export const PRESTOCKS_URL = "https://prestocks.com";
 
-export const AUTO_RUN_BLOCK_PL = "Trwa zakup automatyczny. Spróbuj później.";
-export const AUTO_RUN_BLOCK_EN = "An automatic purchase is in progress. Try again later.";
-
 export const SLIPPAGE_PL =
   "Cena zmieniła się bardziej niż dopuszczalne — spróbuj ponownie";
 export const SLIPPAGE_EN = "The price moved more than allowed — try again";

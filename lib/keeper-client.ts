@@ -78,6 +78,24 @@ export type KeeperRunResult = {
    * `user_not_migrated` and `owner_ata_missing` only. Anything else is dropped.
    */
   deferReason?: "user_not_migrated" | "owner_ata_missing";
+  /** Last automatic attempt. Optional. Bad fields are dropped. */
+  lastPass?: LastPass | null;
+};
+
+export type LastPassLeg = {
+  mint: string;
+  status: "bought" | "skipped";
+  reason: string | null;
+  signature: string | null;
+  /** µUSDC as a digit string. Zero and junk become null. */
+  rentUsdc: string | null;
+};
+
+export type LastPass = {
+  ts: number | null;
+  outcome: "complete" | "partial" | "none" | null;
+  bought: number | null;
+  legs: LastPassLeg[];
 };
 
 export type KeeperPrefsPayload = {
@@ -495,6 +513,7 @@ export function keeperNextBuyAtMs(
   const interval = [status.intervalSec, status.interval_sec, status.interval]
     .map(intervalMs)
     .find((value): value is number => value != null);
+  // Weekly schedule fallback when status omits an interval. Not a purchase-run window.
   return lastBuy + (interval ?? 7 * 24 * 60 * 60 * 1000);
 }
 
@@ -551,7 +570,83 @@ async function withPublicRefresh(
         ? fresh.enabled
         : action.enabled,
     signature: action.signature || fresh.signature,
+    lastPass: fresh.lastPass ?? action.lastPass,
   };
+}
+
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]+$/;
+const REASON_RE = /^[a-z0-9_]{1,40}$/;
+
+function parseLastPassTs(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (value > 1e12) return Math.trunc(value);
+    if (value > 1e9) return Math.trunc(value * 1000);
+    return null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^\d+(\.\d+)?$/.test(trimmed)) return parseLastPassTs(Number(trimmed));
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function parseRentUsdc(value: unknown): string | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return String(value);
+  if (typeof value === "string" && /^[0-9]+$/.test(value.trim())) {
+    const digits = value.trim().replace(/^0+/, "");
+    return digits.length > 0 ? digits : null;
+  }
+  return null;
+}
+
+function parseLastPassLeg(raw: unknown): LastPassLeg | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  const mint = typeof src.mint === "string" ? src.mint.trim() : "";
+  if (!BASE58_RE.test(mint) || mint.length < 32 || mint.length > 44) return null;
+  const statusRaw = typeof src.status === "string" ? src.status.trim().toLowerCase() : "";
+  if (statusRaw !== "bought" && statusRaw !== "skipped") return null;
+  const reasonRaw = typeof src.reason === "string" ? src.reason.trim().toLowerCase() : "";
+  const reason = REASON_RE.test(reasonRaw) ? reasonRaw : null;
+  const sigRaw = typeof src.signature === "string" ? src.signature.trim() : "";
+  const signature =
+    statusRaw === "bought" && BASE58_RE.test(sigRaw) && sigRaw.length >= 32 && sigRaw.length <= 88
+      ? sigRaw
+      : null;
+  return {
+    mint,
+    status: statusRaw,
+    reason,
+    signature,
+    rentUsdc: parseRentUsdc(src.rentUsdc ?? src.rent_usdc),
+  };
+}
+
+/** Public lastPass. Missing or unusable payloads become null. Unknown text is dropped. */
+export function parseLastPass(raw: unknown): LastPass | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  const outcomeRaw = typeof src.outcome === "string" ? src.outcome.trim().toLowerCase() : "";
+  const outcome =
+    outcomeRaw === "complete" || outcomeRaw === "partial" || outcomeRaw === "none" ? outcomeRaw : null;
+  let bought: number | null = null;
+  if (typeof src.bought === "number" && Number.isInteger(src.bought) && src.bought >= 0 && src.bought <= 3) {
+    bought = src.bought;
+  } else if (typeof src.bought === "string" && /^[0-3]$/.test(src.bought.trim())) {
+    bought = Number(src.bought.trim());
+  }
+  const ts = parseLastPassTs(src.ts);
+  const legs: LastPassLeg[] = [];
+  if (Array.isArray(src.legs)) {
+    for (const item of src.legs) {
+      const leg = parseLastPassLeg(item);
+      if (leg) legs.push(leg);
+    }
+  }
+  if (outcome == null && ts == null && bought == null && legs.length === 0) return null;
+  return { ts, outcome, bought, legs };
 }
 
 const PUBLIC_TEXT_FIELDS = [
@@ -669,6 +764,8 @@ function pickPublicStatus(data: KeeperRunResult): KeeperRunResult {
   if (deferRaw === "user_not_migrated" || deferRaw === "owner_ata_missing") {
     out.deferReason = deferRaw;
   }
+  const lastPass = parseLastPass(src.lastPass ?? src.last_pass);
+  if (lastPass) out.lastPass = lastPass;
   return out;
 }
 

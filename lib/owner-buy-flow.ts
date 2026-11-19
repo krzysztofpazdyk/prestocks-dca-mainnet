@@ -18,6 +18,7 @@ import {
 import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
 import { PRICE_UNAVAILABLE_EN, PRICE_UNAVAILABLE_PL } from "@/lib/disclosures";
 import { translate } from "@/lib/i18n";
+import { RUN_STATUS_PARTIAL } from "@/lib/mainnet-card";
 import {
   DEFAULT_CU_PRICE,
   JUP_IX_URL,
@@ -33,6 +34,7 @@ import {
   mergeQuoteAndSwap,
   parseJupBuild,
   planManualBuy,
+  planManualRetry,
   quoteHasNoRoute,
   routePlanIsDirect,
   skippedBuyPreview,
@@ -43,6 +45,7 @@ import {
   type RunSnap,
   OwnerBuyError,
 } from "@/lib/owner-buy";
+import { ORIGIN_AUTO } from "@/lib/user-config";
 
 export type SimResult = {
   err: unknown;
@@ -62,6 +65,11 @@ export type PreparedLeg = {
   preview: BuyPreviewLine;
 };
 
+export type BuyPreviewInfo = {
+  supersedes: boolean;
+  manualIsNewTrio: boolean;
+};
+
 export type PreparedOwnerBuy = {
   legs: PreparedLeg[];
   locale: "pl" | "en";
@@ -69,6 +77,8 @@ export type PreparedOwnerBuy = {
   mints: string[];
   usdcRaw: bigint;
   slippageBps: number;
+  supersedes: boolean;
+  manualIsNewTrio: boolean;
 };
 
 export type LegOutcome = {
@@ -118,7 +128,9 @@ export type OwnerBuyDeps = {
   signOne?: (tx: VersionedTransaction) => Promise<VersionedTransaction>;
   send?: (raw: Uint8Array) => Promise<string>;
   confirm?: (signature: string) => Promise<{ err: unknown }>;
-  onPreview?: (lines: BuyPreviewLine[]) => void;
+  /** `buy` opens a new run. `retry` continues the open manual run. */
+  mode?: "buy" | "retry";
+  onPreview?: (lines: BuyPreviewLine[], info?: BuyPreviewInfo) => void;
   cuPriceMicroLamports?: number;
   quoteMaxAgeMs?: number;
   legGapMs?: number;
@@ -220,7 +232,7 @@ function failureMessage(err: unknown, locale: "pl" | "en"): string {
   return mapBuyError(err, locale);
 }
 
-type OpenPlan = Extract<BuyPlan, { kind: "open" | "continue" }>;
+type OpenPlan = BuyPlan;
 
 type ChosenLeg = {
   build: JupBuild;
@@ -229,7 +241,23 @@ type ChosenLeg = {
   ataFirst: boolean;
 };
 
-function sessionOf(plan: OpenPlan, legs: PreparedLeg[], locale: "pl" | "en"): PreparedOwnerBuy {
+function previewInfo(card: RunSnap | null, plan: BuyPlan): BuyPreviewInfo {
+  return {
+    supersedes: plan.supersedes,
+    manualIsNewTrio:
+      plan.kind === "open" &&
+      card?.hasRun === true &&
+      card.runStatus === RUN_STATUS_PARTIAL &&
+      card.runOrigin === ORIGIN_AUTO,
+  };
+}
+
+function sessionOf(
+  plan: OpenPlan,
+  legs: PreparedLeg[],
+  locale: "pl" | "en",
+  info: BuyPreviewInfo,
+): PreparedOwnerBuy {
   return {
     legs,
     locale,
@@ -237,6 +265,8 @@ function sessionOf(plan: OpenPlan, legs: PreparedLeg[], locale: "pl" | "en"): Pr
     mints: plan.mints,
     usdcRaw: plan.usdcRaw,
     slippageBps: plan.slippageBps,
+    supersedes: info.supersedes,
+    manualIsNewTrio: info.manualIsNewTrio,
   };
 }
 
@@ -260,11 +290,19 @@ export async function previewOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResul
     prepared: null,
   });
 
-  const plan = planManualBuy(deps.card, deps.requestedMints, Math.floor(now() / 1000));
-  if (plan.kind === "blocked") return empty(locale === "en" ? plan.messageEn : plan.messagePl, true);
-  if (plan.kind === "done" || plan.usdcRaw <= BigInt(0)) {
+  const plan =
+    (deps.mode ?? "buy") === "retry"
+      ? planManualRetry(deps.card)
+      : planManualBuy(deps.card, deps.requestedMints);
+  if (!plan) {
+    return empty(
+      locale === "en" ? "There is no open purchase to finish." : "Nie ma otwartego zakupu do dokończenia.",
+    );
+  }
+  if (plan.usdcRaw <= BigInt(0)) {
     return empty(locale === "en" ? "Nothing left to buy." : "Nie ma brakujących nóg.");
   }
+  const info = previewInfo(deps.card, plan);
   if (!deps.blockhash || !deps.simulate) {
     throw new OwnerBuyError("config", "Buy is not configured");
   }
@@ -299,7 +337,7 @@ export async function previewOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResul
 
   const lines = orderedPreview(prepared, skipped);
   if (prepared.length === 0) {
-    if (lines.length > 0) deps.onPreview?.(lines);
+    if (lines.length > 0) deps.onPreview?.(lines, info);
     return {
       ok: false,
       blocked: false,
@@ -312,7 +350,7 @@ export async function previewOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResul
     };
   }
 
-  deps.onPreview?.(lines);
+  deps.onPreview?.(lines, info);
   return {
     ok: outcomes.length === 0,
     blocked: false,
@@ -321,7 +359,7 @@ export async function previewOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResul
     signatures: [],
     preview: lines,
     fetches,
-    prepared: sessionOf(plan, prepared, locale),
+    prepared: sessionOf(plan, prepared, locale, info),
   };
 }
 
@@ -361,6 +399,11 @@ export async function signPreparedOwnerBuy(
     mints: prepared.mints,
     usdcRaw: prepared.usdcRaw,
     slippageBps: prepared.slippageBps,
+    supersedes: prepared.supersedes,
+  };
+  const info: BuyPreviewInfo = {
+    supersedes: prepared.supersedes,
+    manualIsNewTrio: prepared.manualIsNewTrio,
   };
   const loadLeg = makeLoader(deps, plan, fetches, locale, now);
   const quoteMaxAgeMs = deps.quoteMaxAgeMs ?? QUOTE_MAX_AGE_MS;
@@ -423,7 +466,7 @@ export async function signPreparedOwnerBuy(
   }
 
   const lines = ready.map((row) => row.preview);
-  deps.onPreview?.(lines);
+  deps.onPreview?.(lines, info);
   let signed: VersionedTransaction[];
   try {
     signed = await signTxs(ready.map((row) => row.tx), deps);

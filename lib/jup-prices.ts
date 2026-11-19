@@ -16,6 +16,7 @@ export const JUP_MEMORY_MAX_AGE_MS = 30_000;
 export const JUP_RETRY_MS = 2000;
 export const JUP_TIMEOUT_MS = 8000;
 
+/** Price-cache span, multiplier day, and PnL jump window. Not a purchase-run window. */
 const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * Maks. wiek wyceny, po którym premia = „brak danych”.

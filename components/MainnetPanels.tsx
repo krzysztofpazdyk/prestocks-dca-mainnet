@@ -2,8 +2,10 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useConnection } from "@solana/wallet-adapter-react";
+import { describeAutoRun } from "@/lib/auto-run-result";
 import { isMainnetCluster } from "@/lib/cluster";
 import { PRESTOCKS_URL } from "@/lib/disclosures";
+import { useAutoWeeklyBuy } from "@/lib/hooks/useAutoWeeklyBuy";
 import { useIsClient } from "@/lib/hooks/useIsClient";
 import { executedBuyPriceUsd } from "@/lib/mainnet-card";
 import { openManualRetry } from "@/lib/mainnet-buy-guard";
@@ -14,15 +16,6 @@ import { readRiskAck, riskAckRevision, subscribeRiskAck, writeRiskAck } from "@/
 import { useI18n } from "@/lib/i18n";
 import { MINTS, nameForMint } from "@/lib/universe";
 import { usePredca } from "@/lib/hooks/usePredca";
-
-function subscribeClock(onChange: () => void): () => void {
-  const id = setInterval(onChange, 30_000);
-  return () => clearInterval(id);
-}
-
-function readClockSec(): number {
-  return Math.floor(Date.now() / 1000);
-}
 
 function solText(lamports: number | null): string {
   if (lamports == null) return "…";
@@ -36,7 +29,7 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
   const preview = useSyncExternalStore(subscribeBuyPreview, getBuyPreview, () => null);
   const isClient = useIsClient();
   const riskRev = useSyncExternalStore(subscribeRiskAck, riskAckRevision, () => 0);
-  const nowSec = useSyncExternalStore(subscribeClock, readClockSec, () => 0);
+  const auto = useAutoWeeklyBuy();
   const [rent, setRent] = useState<OnboardingRent | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -73,8 +66,23 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
         maxSlippageBps: card.maxSlippageBps,
       }
     : null;
-  const progress = snap && nowSec > 0 ? progressLabel(snap, nowSec, lang) : null;
-  const retryOpen = openManualRetry(snap, nowSec);
+  const autoView = describeAutoRun({
+    card: card
+      ? {
+          hasRun: card.hasRun,
+          runStatus: card.runStatus,
+          runOrigin: card.runOrigin,
+          runMints: card.runMints.map((mint) => mint.toBase58()),
+          legsDone: card.legsDone,
+          legRentUsdc: card.legRentUsdc,
+        }
+      : null,
+    lastPass: auto.lastPass,
+    locale: lang,
+    nextAtMs: auto.nextAt,
+  });
+  const progress = snap && !autoView.partialHeadline ? progressLabel(snap, lang) : null;
+  const retryOpen = openManualRetry(snap);
   const priceDown = predca.jupPrices.source === "unavailable";
 
   function acceptRisks() {
@@ -252,6 +260,12 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
           <h2 className="text-[11px] uppercase tracking-[0.15em] text-[#2dd4bf]">
             {t("mainnet.previewTitle")}
           </h2>
+          {preview.supersedes ? (
+            <p className="mt-2 text-sm text-[#e8eef5]">{t("mainnet.supersedes")}</p>
+          ) : null}
+          {preview.manualIsNewTrio ? (
+            <p className="mt-2 text-sm text-[#e8eef5]">{t("mainnet.manualFresh")}</p>
+          ) : null}
           <ul className="mt-3 space-y-3">
             {preview.lines.map((line) => (
               <li key={`${line.mint}-${line.leg}`} className="text-sm text-[#e8eef5]">
@@ -294,29 +308,53 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
         </section>
       ) : null}
 
-      {card && card.hasRun ? (
+      {autoView.noneHeadline || autoView.partialHeadline || autoView.rentLines.length > 0 || (card && card.hasRun) ? (
         <section className="rounded-lg border border-[#1e2633] bg-[#141820] p-5">
           <h2 className="text-[11px] uppercase tracking-[0.15em] text-[#a78bfa]">
             {locale === "en" ? "Purchases" : "Zakupy"}
           </h2>
+          {autoView.noneHeadline ? (
+            <p className="mt-2 text-sm text-[#e8eef5]">{autoView.noneHeadline}</p>
+          ) : null}
+          {autoView.partialHeadline ? (
+            <p className="mt-2 text-sm text-[#e8eef5]">{autoView.partialHeadline}</p>
+          ) : null}
+          {autoView.skipped.length > 0 ? (
+            <ul className="mt-2 space-y-1 text-xs text-[#c5cedb]">
+              {autoView.skipped.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : null}
+          {autoView.vaultNote ? <p className="mt-2 text-sm text-[#e8eef5]">{autoView.vaultNote}</p> : null}
+          {autoView.manualNote ? <p className="mt-2 text-sm text-[#e8eef5]">{autoView.manualNote}</p> : null}
+          {autoView.rentLines.length > 0 ? (
+            <ul className="mt-2 space-y-1 text-xs text-[#c5cedb]">
+              {autoView.rentLines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : null}
           <ul className="mt-2 space-y-1 text-xs text-[#c5cedb]">
-            {card.runMints.map((mint, index) => {
-              const done = (card.legsDone & (1 << index)) !== 0;
-              if (!done) return null;
-              const id = mint.toBase58();
-              const price = executedBuyPriceUsd(
-                card.legUsdcIn[index] ?? BigInt(0),
-                card.legOutRaw[index] ?? BigInt(0),
-                card.legUiMultiplierBits[index] ?? BigInt(0),
-              );
-              const origin = card.runOrigin === 2 ? (locale === "en" ? "manual" : "ręczny") : locale === "en" ? "auto" : "automatyczny";
-              return (
-                <li key={id}>
-                  {nameForMint(id) ?? id}: {price != null ? `${price.toFixed(4)} USD` : "—"} · {origin}
-                  {card.runStatus === 3 ? ` · ${t("mainnet.partial")}` : ""}
-                </li>
-              );
-            })}
+            {card
+              ? card.runMints.map((mint, index) => {
+                  const done = (card.legsDone & (1 << index)) !== 0;
+                  if (!done) return null;
+                  const id = mint.toBase58();
+                  const price = executedBuyPriceUsd(
+                    card.legUsdcIn[index] ?? BigInt(0),
+                    card.legOutRaw[index] ?? BigInt(0),
+                    card.legUiMultiplierBits[index] ?? BigInt(0),
+                  );
+                  const origin = card.runOrigin === 2 ? (locale === "en" ? "manual" : "ręczny") : locale === "en" ? "auto" : "automatyczny";
+                  return (
+                    <li key={id}>
+                      {nameForMint(id) ?? id}: {price != null ? `${price.toFixed(4)} USD` : "—"} · {origin}
+                      {!autoView.partialHeadline && card.runStatus === 3 ? ` · ${t("mainnet.partial")}` : ""}
+                    </li>
+                  );
+                })
+              : null}
           </ul>
         </section>
       ) : null}

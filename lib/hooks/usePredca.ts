@@ -163,7 +163,7 @@ import { guardMainnetBuy } from "@/lib/mainnet-buy-guard";
 import { previewOwnerBuy, signPreparedOwnerBuy, type PreparedOwnerBuy } from "@/lib/owner-buy-flow";
 import type { BuyPreviewLine, RunSnap } from "@/lib/owner-buy";
 import { readRiskAck, type RiskAckStore } from "@/lib/risk-ack";
-import { tokenAtaRentLamports } from "@/lib/rent-quote";
+
 import { MINTS, nameForMint } from "@/lib/universe";
 import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
 import { closeEmptyAtaInstructions } from "@/lib/close-empty-atas";
@@ -2813,6 +2813,7 @@ function usePredcaImpl() {
     mints: readonly string[],
     ataExists: Record<string, boolean>,
     ataRent: number,
+    mode: "buy" | "retry",
   ) {
     const maps = quoteMaps(mints);
     const [configPda] = PublicKey.findProgramAddressSync([Buffer.from("config")], programId());
@@ -2824,6 +2825,7 @@ function usePredcaImpl() {
       programId: programId(),
       card: snap,
       requestedMints: mints,
+      mode,
       locale: lang,
       multipliers: maps.multipliers,
       usdPrices: maps.usdPrices,
@@ -2848,7 +2850,13 @@ function usePredcaImpl() {
         }, signature);
         return { err: null };
       },
-      onPreview: (lines: BuyPreviewLine[]) => setBuyPreview({ lines, at: Date.now() }),
+      onPreview: (lines: BuyPreviewLine[], info?: { supersedes: boolean; manualIsNewTrio: boolean }) =>
+        setBuyPreview({
+          lines,
+          at: Date.now(),
+          supersedes: info?.supersedes === true,
+          manualIsNewTrio: info?.manualIsNewTrio === true,
+        }),
       loadLookupTables: async (addresses: string[]) => {
         const out: Record<string, string[]> = {};
         for (const address of addresses) {
@@ -2887,7 +2895,6 @@ function usePredcaImpl() {
       requestedNames: tokenNames,
       mode,
       card: snap,
-      nowSec: Math.floor(Date.now() / 1000),
       locale: lang,
     });
     if (!gate.ok) {
@@ -2903,27 +2910,14 @@ function usePredcaImpl() {
     gate.mints.forEach((mint, index) => {
       ataExists[mint] = Boolean(infos[index]);
     });
-    const missingAta = gate.mints.some((mint) => !ataExists[mint]);
-    let ataRent = 0;
-    if (missingAta) {
-      try {
-        ataRent = await tokenAtaRentLamports(connection);
-      } catch {
-        reportError(
-          lang === "en"
-            ? "The token account deposit could not be read."
-            : "Nie udało się odczytać kaucji konta tokena.",
-        );
-        return null;
-      }
-    }
+    // A missing token account is created in the buy transaction. No warning, no extra step.
+    const ataRent = 0;
     const result = await previewOwnerBuy(
-      ownerBuyDeps(lang, snap, gate.mints, ataExists, ataRent),
+      ownerBuyDeps(lang, snap, gate.mints, ataExists, ataRent, mode),
     );
     if (!result.prepared || result.prepared.legs.length === 0) {
       pendingMainnetRef.current = null;
-      if (result.preview.length > 0) setBuyPreview({ lines: result.preview, at: Date.now() });
-      else setBuyPreview(null);
+      if (result.preview.length === 0) setBuyPreview(null);
       reportError(result.message);
       return null;
     }
@@ -2961,7 +2955,6 @@ function usePredcaImpl() {
       requestedNames: pending.prepared.mints.map((mint) => nameForMint(mint) ?? mint),
       mode: pending.mode,
       card: snap,
-      nowSec: Math.floor(Date.now() / 1000),
       locale: lang,
     });
     if (!gate.ok) {
@@ -2969,7 +2962,7 @@ function usePredcaImpl() {
       return null;
     }
     const result = await signPreparedOwnerBuy(
-      ownerBuyDeps(lang, snap, gate.mints, pending.ataExists, pending.ataRent),
+      ownerBuyDeps(lang, snap, gate.mints, pending.ataExists, pending.ataRent, pending.mode),
       pending.prepared,
     );
     if (result.signatures.length > 0) pendingMainnetRef.current = null;

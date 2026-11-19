@@ -11,6 +11,7 @@
 
 import { DEFAULT_SETTINGS } from "@/lib/mock-data";
 
+/** Weekly cadence. Not a purchase-run window. */
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 export const AUTO_BUY_RETRY_MS = 15 * 60 * 1000;
 export const AUTO_BUY_TICK_MS = 60 * 1000;

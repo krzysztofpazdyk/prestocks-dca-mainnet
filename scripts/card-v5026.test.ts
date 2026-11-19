@@ -656,14 +656,14 @@ test("close_user withdraws a full vault, closes an empty one, and legacy stays d
   assert.doesNotMatch(translate("pl", "settings.closeTokensStay"), /keeper/i);
 });
 
-test("owner_ata_missing stays queued and does not add a wallet-prep card", () => {
+test("owner_ata_missing is not a waiting state and does not add a wallet-prep card", () => {
   assert.equal(
     classifyDefer({ phase: "deferred", deferReason: "owner_ata_missing" }),
-    "queued",
+    null,
   );
   assert.equal(
     classifyDefer({ phase: "error", deferReason: "owner_ata_missing", error: "missing" }),
-    "queued",
+    null,
   );
   assert.equal(
     classifyDefer({ phase: "deferred", deferReason: "user_not_migrated" }),
@@ -679,7 +679,7 @@ test("owner_ata_missing stays queued and does not add a wallet-prep card", () =>
   assert.equal(overview.includes("Przygotuj portfel"), false);
   assert.equal(settings.includes("Przygotuj portfel"), false);
   assert.match(overview, /account\.updating/);
-  assert.equal(APP_VERSION, "6.0.1");
+  assert.equal(APP_VERSION, "6.0.2");
 });
 
 test("receipt snapshot skips a placeholder, a bad sha, and an unknown version", async () => {

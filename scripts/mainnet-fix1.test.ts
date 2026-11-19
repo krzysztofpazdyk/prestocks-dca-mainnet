@@ -101,7 +101,7 @@ function prices(names: readonly string[], value: number | null = 2): Record<stri
 }
 
 test("mainnet USDC is the canonical mint and devnet keeps the mock hint", () => {
-  assert.equal(APP_VERSION, "6.0.1");
+  assert.equal(APP_VERSION, "6.0.2");
   const mainnet = {
     NEXT_PUBLIC_CLUSTER: "mainnet",
     NEXT_PUBLIC_USDC_MINT: MOCK_USDC_MINT,
@@ -126,7 +126,6 @@ test("buy guards reject a missing acknowledgement, a missing price, and an exclu
     requestedNames: names,
     mode: "buy" as const,
     card: null,
-    nowSec: 2_000,
   };
   const risk = guardMainnetBuy({ ...base, riskAck: false });
   assert.equal(risk.ok, false);
@@ -163,7 +162,6 @@ test("Kalshi on-chain flag drops Kalshi from the trio and from a new buy", () =>
     requestedNames: ["Kalshi", "OpenAI", "SpaceX"],
     mode: "buy",
     card: null,
-    nowSec: 5_000,
   });
   assert.equal(blocked.ok, false);
   if (!blocked.ok) assert.equal(blocked.reason, "excluded");
@@ -176,7 +174,6 @@ test("Kalshi on-chain flag drops Kalshi from the trio and from a new buy", () =>
     requestedNames: trio,
     mode: "buy",
     card: null,
-    nowSec: 5_000,
   });
   assert.equal(allowed.ok, true);
   if (allowed.ok) assert.equal(allowed.names.includes("Kalshi"), false);
@@ -184,8 +181,8 @@ test("Kalshi on-chain flag drops Kalshi from the trio and from a new buy", () =>
 
 test("retry uses the open run mints and only the free leg", async () => {
   const card = snap({ legsDone: 0b101, runMints: [KALSHI, OPENAI, SPACEX] });
-  assert.equal(openManualRetry(card, 2_000), true);
-  assert.equal(openManualRetry(null, 2_000), false);
+  assert.equal(openManualRetry(card), true);
+  assert.equal(openManualRetry(null), false);
   const gate = guardMainnetBuy({
     riskAck: true,
     priceSource: "live",
@@ -195,7 +192,6 @@ test("retry uses the open run mints and only the free leg", async () => {
     requestedNames: ["Anthropic", "Anduril", "Neuralink"],
     mode: "retry",
     card,
-    nowSec: 2_000,
   });
   assert.equal(gate.ok, true);
   if (!gate.ok) return;
@@ -223,6 +219,7 @@ test("retry uses the open run mints and only the free leg", async () => {
       return txs;
     },
     ataExists: { [KALSHI]: true, [OPENAI]: true, [SPACEX]: true },
+    mode: "retry",
   });
   assert.equal(preview.ok, true);
   assert.equal(preview.signatures.length, 0);
@@ -365,6 +362,7 @@ test("a buy that does not fit with the ATA confirms the ATA before the leg", asy
     confirm: async () => ({ err: null }),
     ataExists: { [KALSHI]: true, [OPENAI]: true, [SPACEX]: false },
     ataRentLamports: 1910,
+    mode: "retry",
   });
   assert.equal(preview.ok, true, preview.message ?? "");
   assert.equal(preview.prepared?.legs[0]?.ataFirst, true);
@@ -586,7 +584,11 @@ test("program errors 6016-6023 have Polish and English sentences", () => {
     ],
   });
   assert.match(mapBuyError(ours(6022, "MintNotAllowed", "0x1786")), /PreStocks/);
-  assert.match(mapBuyError(ours(6023, "RunExpired", "0x1787"), "en"), /24 hours/);
+  assert.equal(
+    mapBuyError(ours(6023, "RunExpired", "0x1787"), "en"),
+    "This purchase was replaced by another purchase. Refresh the card.",
+  );
+  assert.equal(/\d/.test(mapBuyError(ours(6023, "RunExpired", "0x1787"), "en")), false);
   assert.match(mapBuyError(ours(6015, "SlippageExceeded", "0x177f")), /Cena zmieniła się/);
   assert.equal(translate("pl", "auto.error.predca.6004").startsWith("Ten numer zakupu jest zajęty"), true);
 });

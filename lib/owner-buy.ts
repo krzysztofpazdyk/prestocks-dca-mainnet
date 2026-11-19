@@ -19,8 +19,6 @@ import {
 } from "@solana/web3.js";
 import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
 import {
-  AUTO_RUN_BLOCK_EN,
-  AUTO_RUN_BLOCK_PL,
   FEE_DISCLOSURE_EN,
   FEE_DISCLOSURE_PL,
   PARTIAL_RUN_EN,
@@ -64,9 +62,7 @@ export const QUOTE_MAX_AGE_MS = 30_000;
 export const LEG_GAP_MS = 2_000;
 export const DEFAULT_SLIPPAGE_BPS = 50;
 export const DEFAULT_CU_PRICE = 1_000;
-export const RUN_WINDOW_SEC = 86_400;
 
-const ORIGIN_AUTO = 1;
 const ORIGIN_MANUAL = 2;
 
 export class OwnerBuyError extends Error {
@@ -91,17 +87,16 @@ export type RunSnap = {
   maxSlippageBps: number;
 };
 
-export type BuyPlan =
-  | {
-      kind: "open" | "continue";
-      runIndex: bigint;
-      legs: number[];
-      mints: string[];
-      usdcRaw: bigint;
-      slippageBps: number;
-    }
-  | { kind: "blocked"; messagePl: string; messageEn: string }
-  | { kind: "done" };
+export type BuyPlan = {
+  kind: "open" | "continue";
+  runIndex: bigint;
+  legs: number[];
+  mints: string[];
+  usdcRaw: bigint;
+  slippageBps: number;
+  /** True only when this new run replaces an open one. */
+  supersedes: boolean;
+};
 
 export function missingLegs(legsDone: number): number[] {
   const out: number[] = [];
@@ -122,76 +117,64 @@ export function legUsdcRaw(weeklyBudget: bigint): bigint {
 }
 
 /**
- * Next run, or the missing legs of an open manual run younger than 24h.
- * An open automatic run younger than 24h blocks. No service name in the copy.
+ * "Kup" always opens a new run. No run on the card uses index 0.
+ * Any existing run uses run_index + 1. An open run is replaced.
+ * Age of the run is not an input.
  */
 export function planManualBuy(
   card: RunSnap | null,
   requestedMints: readonly string[],
-  nowSec: number,
 ): BuyPlan {
   const mints = [...requestedMints];
   if (mints.length !== 3 || new Set(mints).size !== 3) {
     throw new OwnerBuyError("mints", "Need three different tokens");
   }
   const slippageBps = quoteSlippageBps(card?.maxSlippageBps ?? 0);
-  const budget = card?.weeklyBudget ?? BigInt(0);
-  const usdcRaw = legUsdcRaw(budget);
-  const fresh = (runIndex: bigint): BuyPlan => ({
-    kind: "open",
-    runIndex,
+  const usdcRaw = legUsdcRaw(card?.weeklyBudget ?? BigInt(0));
+  const base = {
+    kind: "open" as const,
     legs: [0, 1, 2],
     mints,
     usdcRaw,
     slippageBps,
-  });
-
-  if (!card || !card.hasRun || card.runStatus === RUN_STATUS_COMPLETE || card.runStatus === RUN_STATUS_PARTIAL) {
-    const runIndex = !card || !card.hasRun ? BigInt(0) : card.runIndex + BigInt(1);
-    return fresh(runIndex);
+  };
+  if (!card || !card.hasRun) {
+    return { ...base, runIndex: BigInt(0), supersedes: false };
   }
-
-  const openAge = nowSec - Number(card.runOpenTs);
-  const stillOpen = card.runStatus === RUN_STATUS_OPEN && openAge < RUN_WINDOW_SEC;
-  if (stillOpen) {
-    if (card.runOrigin === ORIGIN_AUTO) {
-      return { kind: "blocked", messagePl: AUTO_RUN_BLOCK_PL, messageEn: AUTO_RUN_BLOCK_EN };
-    }
-    if (card.runOrigin === ORIGIN_MANUAL) {
-      const legs = missingLegs(card.legsDone);
-      if (legs.length === 0) return { kind: "done" };
-      return {
-        kind: "continue",
-        runIndex: card.runIndex,
-        legs,
-        mints: card.runMints.length === 3 ? [...card.runMints] : mints,
-        usdcRaw,
-        slippageBps,
-      };
-    }
-  }
-
-  if (card.runStatus === RUN_STATUS_OPEN && openAge >= RUN_WINDOW_SEC) {
-    return fresh(card.runIndex + BigInt(1));
-  }
-  return fresh(card.hasRun ? card.runIndex + BigInt(1) : BigInt(0));
+  return {
+    ...base,
+    runIndex: card.runIndex + BigInt(1),
+    supersedes: card.runStatus === RUN_STATUS_OPEN,
+  };
 }
 
-export function progressLabel(
-  card: RunSnap,
-  nowSec: number,
-  locale: "pl" | "en" = "pl",
-): string | null {
+/**
+ * Same run_index, missing legs only. Open manual run. No age check.
+ * This is the only path that repeats one failed leg.
+ */
+export function planManualRetry(card: RunSnap | null): BuyPlan | null {
+  if (!card || !card.hasRun || card.runStatus !== RUN_STATUS_OPEN) return null;
+  if (card.runOrigin !== ORIGIN_MANUAL || card.runMints.length !== 3) return null;
+  const legs = missingLegs(card.legsDone);
+  if (legs.length === 0) return null;
+  return {
+    kind: "continue",
+    runIndex: card.runIndex,
+    legs,
+    mints: [...card.runMints],
+    usdcRaw: legUsdcRaw(card.weeklyBudget),
+    slippageBps: quoteSlippageBps(card.maxSlippageBps),
+    supersedes: false,
+  };
+}
+
+export function progressLabel(card: RunSnap, locale: "pl" | "en" = "pl"): string | null {
   if (!card.hasRun || card.runStatus === RUN_STATUS_COMPLETE) return null;
-  const done = [0, 1, 2].filter((leg) => (card.legsDone & (1 << leg)) !== 0).length;
-  const age = nowSec - Number(card.runOpenTs);
-  if (card.runStatus === RUN_STATUS_OPEN && age >= RUN_WINDOW_SEC && done < 3) {
-    return locale === "en" ? PARTIAL_RUN_EN : PARTIAL_RUN_PL;
-  }
   if (card.runStatus === RUN_STATUS_PARTIAL) {
     return locale === "en" ? PARTIAL_RUN_EN : PARTIAL_RUN_PL;
   }
-  if (done > 0 && done < 3) {
+  const done = [0, 1, 2].filter((leg) => (card.legsDone & (1 << leg)) !== 0).length;
+  if (card.runStatus === RUN_STATUS_OPEN && done > 0 && done < 3) {
     return locale === "en" ? `${done}/3 tokens bought` : `${done}/3 tokenów kupione`;
   }
   return null;

@@ -228,7 +228,7 @@ const pl: Dict = {
   "auto.status.vaultLowFee":
     "Za mało środków w vaulcie (potrzeba {need} USDC, w tym opłata {fee} USD).",
   "auto.status.queued":
-    "Zakup w kolejce – wykonamy go wkrótce.",
+    "Zakup automatyczny czeka na warunki startu.",
   "auto.status.needWallet":
     "Podłącz portfel, żeby włączyć automat zakupów (wystarczy pubkey — zakup zrobi bot).",
   "auto.status.notReady":
@@ -240,7 +240,7 @@ const pl: Dict = {
   "auto.status.error": "Auto-zakup nieudany: {reason}",
   "auto.error.fallback": "Auto-zakup nieudany. Spróbuj ponownie później.",
   "auto.error.insufficient": "Za mało środków na auto-zakup.",
-  "auto.error.queued": "Zakup w kolejce – wykonamy go wkrótce.",
+  "auto.error.queued": "Zakup automatyczny czeka na warunki startu.",
   "auto.error.rejected": "Odrzucono prośbę w portfelu.",
   "auto.error.slippage": "Cena się zmieniła. Spróbuj ponownie później.",
   "auto.error.network": "Problem z siecią. Spróbuj ponownie później.",
@@ -272,19 +272,19 @@ const pl: Dict = {
   "auto.error.predca.6015":
     "Kwota tokena zaokrągliła się do zera — cena jest zbyt wysoka względem budżetu.",
   "auto.error.predca.6016": "Spadek USDC w vaultcie nie zgadza się z kwotą nogi.",
-  "auto.error.predca.6017": "Trwa inny zakup. Dokończ go albo poczekaj.",
+  "auto.error.predca.6017": "Zakup został zastąpiony innym zakupem. Odśwież kartę.",
   "auto.error.predca.6018": "Ta noga jest już kupiona.",
   "auto.error.predca.6019": "Numer nogi musi być 0, 1 albo 2.",
-  "auto.error.predca.6020": "Ten zakup nie pasuje do otwartego runu.",
+  "auto.error.predca.6020": "Ten zakup nie pasuje do otwartego. Odśwież kartę.",
   "auto.error.predca.6021": "Najpierw wstrzymaj zakupy, potem zamknij konfigurację.",
   "auto.error.predca.6022": "Ten token nie jest na liście PreStocks.",
-  "auto.error.predca.6023": "Otwarty zakup jest starszy niż 24 godziny.",
+  "auto.error.predca.6023": "Zakup został zastąpiony innym zakupem. Odśwież kartę.",
   "auto.status.enablePending":
     "Automat zakupów jeszcze kończy włączanie. Zaczekaj — nie wysyłaj drugiego włączenia.",
   "auto.status.enableUnknown":
     "Nie wiadomo, czy automat zakupów skończył włączanie. Sprawdź status auto-zakupu.",
   "auto.status.backoff":
-    "Auto-zakup: ponowna próba za chwilę (ostatnia nieudana).",
+    "Zakup automatyczny czeka na warunki startu.",
   "auto.banner.ranking": "Cotygodniowy zakup z vaulta: ranking…",
   "auto.banner.buying":
     "Cotygodniowy zakup z vaulta: automat zakupów (bez podpisu w karcie).",
@@ -539,7 +539,6 @@ const pl: Dict = {
   "mainnet.closeBlocked":
     "Konto tokena ma saldo — zamknięcie jest niedostępne, aż saldo spadnie do zera.",
   "mainnet.priceUnavailable": "Cena niedostępna",
-  "mainnet.autoRunning": "Trwa zakup automatyczny. Spróbuj później.",
   "mainnet.slippage": "Cena zmieniła się bardziej niż dopuszczalne — spróbuj ponownie",
   "mainnet.paused": "Zakupy są chwilowo wstrzymane",
   "mainnet.partial": "Zakup częściowy",
@@ -568,20 +567,42 @@ const pl: Dict = {
   "mainnet.buy.6008": "Portfel opłaty jest nieprawidłowy.",
   "mainnet.buy.6009": "Mint nie zgadza się z oczekiwanym USDC.",
   "mainnet.buy.6010": "W vaultcie zostały tokeny. Odśwież i spróbuj ponownie.",
-  "mainnet.buy.6011": "Numer zakupu nie zgadza się z kartą.",
+  "mainnet.buy.6011": "Ten zakup został zastąpiony nowszym. Odśwież kartę i spróbuj ponownie.",
   "mainnet.buy.6012": "Zakupy są chwilowo wstrzymane",
   "mainnet.buy.6013": "Trasa swapu została odrzucona.",
   "mainnet.buy.6014":
     "Minimalna liczba tokenów jest poniżej limitu poślizgu. Nic nie zostało kupione — spróbuj ponownie.",
   "mainnet.buy.6015": "Cena zmieniła się bardziej niż dopuszczalne — spróbuj ponownie",
   "mainnet.buy.6016": "Spadek USDC w vaultcie nie zgadza się z kwotą nogi.",
-  "mainnet.buy.6017": "Trwa zakup automatyczny. Spróbuj później.",
+  "mainnet.buy.6017": "Zakup został zastąpiony innym zakupem. Odśwież kartę.",
   "mainnet.buy.6018": "Ta noga jest już kupiona.",
   "mainnet.buy.6019": "Numer nogi musi być 0, 1 albo 2.",
-  "mainnet.buy.6020": "Trwa zakup automatyczny. Spróbuj później.",
+  "mainnet.buy.6020": "Ten zakup nie pasuje do otwartego. Odśwież kartę.",
   "mainnet.buy.6021": "Najpierw wstrzymaj zakupy, potem zamknij konfigurację.",
   "mainnet.buy.6022": "Ten token nie jest na liście PreStocks.",
-  "mainnet.buy.6023": "Otwarty zakup jest starszy niż 24 godziny.",
+  "mainnet.buy.6023": "Zakup został zastąpiony innym zakupem. Odśwież kartę.",
+  "mainnet.autoPartial": "Zakup automatyczny: kupiono {done} z 3 tokenów",
+  "mainnet.autoNone": "Zakup automatyczny: nic nie kupiono ({reason}). Następna próba: {when}.",
+  "mainnet.autoVaultLeft": "Niewydane USDC zostało w vaulcie. Możesz kupić ręcznie.",
+  "mainnet.manualFresh":
+    "Zakup ręczny to nowy zakup 3 tokenów (w tym tych, które kupiono automatycznie).",
+  "mainnet.supersedes": "Poprzedni niedokończony zakup zostanie zamknięty.",
+  "mainnet.rentLine":
+    "Założenie konta tokena {token}: {amount} USDC (zwrotne przy zamknięciu konta)",
+  "mainnet.autoSkipped": "{token} — {reason}",
+  "mainnet.tokenFallback": "token",
+  "mainnet.skip.no_direct_route": "brak bezpośredniej trasy Jupitera",
+  "mainnet.skip.slippage": "cena zmieniła się ponad dozwolony poślizg",
+  "mainnet.skip.quote_deviation": "cena odbiegała od rynkowej",
+  "mainnet.skip.jupiter_route_failed": "błąd trasy Jupitera",
+  "mainnet.skip.owner_ata_missing": "nie udało się założyć konta tokena",
+  "mainnet.skip.vault_low": "za mało USDC w vaulcie",
+  "mainnet.skip.tx_too_large": "transakcja zbyt duża",
+  "mainnet.skip.mint_not_allowed": "token spoza listy PreStocks",
+  "mainnet.skip.unconfirmed": "nie udało się potwierdzić transakcji",
+  "mainnet.skip.rpc_error": "błąd sieci",
+  "mainnet.skip.superseded": "zakup został zastąpiony",
+  "mainnet.skip.unknown": "zakup się nie udał",
 };
 
 const en: Dict = {
@@ -781,7 +802,7 @@ const en: Dict = {
   "auto.status.vaultLowFee":
     "Not enough funds in the vault (need {need} USDC, including a {fee} USD fee).",
   "auto.status.queued":
-    "Purchase queued – we'll complete it shortly.",
+    "The automatic purchase is waiting for the start conditions.",
   "auto.status.needWallet":
     "Connect a wallet to start the auto-buy service (pubkey only — the bot performs the buy).",
   "auto.status.notReady":
@@ -793,7 +814,7 @@ const en: Dict = {
   "auto.status.error": "Auto-buy failed: {reason}",
   "auto.error.fallback": "Auto-buy failed. Try again later.",
   "auto.error.insufficient": "Not enough funds for the auto-buy.",
-  "auto.error.queued": "Purchase queued – we'll complete it shortly.",
+  "auto.error.queued": "The automatic purchase is waiting for the start conditions.",
   "auto.error.rejected": "The wallet rejected the request.",
   "auto.error.slippage": "The price moved. Try again later.",
   "auto.error.network": "Network problem. Try again later.",
@@ -825,19 +846,19 @@ const en: Dict = {
   "auto.error.predca.6015":
     "The token amount rounded to zero. The price is too high for this budget.",
   "auto.error.predca.6016": "The vault USDC decrease does not match the leg amount.",
-  "auto.error.predca.6017": "Another purchase is still open. Finish it or wait.",
+  "auto.error.predca.6017": "This purchase was replaced by another purchase. Refresh the card.",
   "auto.error.predca.6018": "This leg is already bought.",
   "auto.error.predca.6019": "The leg index must be 0, 1, or 2.",
-  "auto.error.predca.6020": "This purchase does not match the open run.",
+  "auto.error.predca.6020": "This purchase does not match the open one. Refresh the card.",
   "auto.error.predca.6021": "Pause purchases before closing the configuration.",
   "auto.error.predca.6022": "This token is not on the PreStocks list.",
-  "auto.error.predca.6023": "The open purchase is older than 24 hours.",
+  "auto.error.predca.6023": "This purchase was replaced by another purchase. Refresh the card.",
   "auto.status.enablePending":
     "The purchase service is still finishing enable. Wait — don't send a second enable.",
   "auto.status.enableUnknown":
     "It is unknown whether the purchase service finished enabling. Check the auto-buy status.",
   "auto.status.backoff":
-    "Auto-buy: retrying shortly (last attempt failed).",
+    "The automatic purchase is waiting for the start conditions.",
   "auto.banner.ranking": "Weekly vault purchase: ranking…",
   "auto.banner.buying":
     "Weekly vault purchase: the purchase service (no in-tab signature).",
@@ -1092,7 +1113,6 @@ const en: Dict = {
   "mainnet.closeBlocked":
     "The token account has a balance — closing stays unavailable until the balance is zero.",
   "mainnet.priceUnavailable": "Price unavailable",
-  "mainnet.autoRunning": "An automatic purchase is in progress. Try again later.",
   "mainnet.slippage": "The price moved more than allowed — try again",
   "mainnet.paused": "Purchases are paused for now",
   "mainnet.partial": "Partial purchase",
@@ -1121,20 +1141,42 @@ const en: Dict = {
   "mainnet.buy.6008": "The fee wallet is invalid.",
   "mainnet.buy.6009": "The mint does not match the expected USDC.",
   "mainnet.buy.6010": "The vault still holds tokens. Refresh and try again.",
-  "mainnet.buy.6011": "The purchase number does not match the card.",
+  "mainnet.buy.6011": "This purchase was replaced by a newer one. Refresh the card and try again.",
   "mainnet.buy.6012": "Purchases are paused for now",
   "mainnet.buy.6013": "The swap route was rejected.",
   "mainnet.buy.6014":
     "The minimum token amount is below the slippage limit. Nothing was bought — try again.",
   "mainnet.buy.6015": "The price moved more than allowed — try again",
   "mainnet.buy.6016": "The vault USDC decrease does not match the leg amount.",
-  "mainnet.buy.6017": "An automatic purchase is in progress. Try again later.",
+  "mainnet.buy.6017": "This purchase was replaced by another purchase. Refresh the card.",
   "mainnet.buy.6018": "This leg is already bought.",
   "mainnet.buy.6019": "The leg index must be 0, 1, or 2.",
-  "mainnet.buy.6020": "An automatic purchase is in progress. Try again later.",
+  "mainnet.buy.6020": "This purchase does not match the open one. Refresh the card.",
   "mainnet.buy.6021": "Pause purchases before closing the configuration.",
   "mainnet.buy.6022": "This token is not on the PreStocks list.",
-  "mainnet.buy.6023": "The open purchase is older than 24 hours.",
+  "mainnet.buy.6023": "This purchase was replaced by another purchase. Refresh the card.",
+  "mainnet.autoPartial": "Automatic purchase: bought {done} of 3 tokens",
+  "mainnet.autoNone": "Automatic purchase: nothing was bought ({reason}). Next attempt: {when}.",
+  "mainnet.autoVaultLeft": "Unspent USDC stayed in the vault. You can buy manually.",
+  "mainnet.manualFresh":
+    "A manual purchase is a new purchase of 3 tokens (including tokens bought automatically).",
+  "mainnet.supersedes": "The previous unfinished purchase will be closed.",
+  "mainnet.rentLine":
+    "Token account setup for {token}: {amount} USDC (refundable when the account is closed)",
+  "mainnet.autoSkipped": "{token} — {reason}",
+  "mainnet.tokenFallback": "token",
+  "mainnet.skip.no_direct_route": "no direct Jupiter route",
+  "mainnet.skip.slippage": "the price moved beyond the allowed slippage",
+  "mainnet.skip.quote_deviation": "the price was away from the market",
+  "mainnet.skip.jupiter_route_failed": "the Jupiter route failed",
+  "mainnet.skip.owner_ata_missing": "the token account could not be created",
+  "mainnet.skip.vault_low": "not enough USDC in the vault",
+  "mainnet.skip.tx_too_large": "the transaction is too large",
+  "mainnet.skip.mint_not_allowed": "the token is not on the PreStocks list",
+  "mainnet.skip.unconfirmed": "the transaction could not be confirmed",
+  "mainnet.skip.rpc_error": "network error",
+  "mainnet.skip.superseded": "the purchase was replaced",
+  "mainnet.skip.unknown": "the purchase did not go through",
 };
 
 const dictionaries: Record<Locale, Dict> = { pl, en };

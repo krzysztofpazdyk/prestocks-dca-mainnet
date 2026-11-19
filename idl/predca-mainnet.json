@@ -610,6 +610,10 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
         }
       ],
       "args": [
@@ -643,8 +647,89 @@
           "type": "u64"
         },
         {
+          "name": "rent_usdc",
+          "type": "u64"
+        },
+        {
           "name": "jup_data",
           "type": "bytes"
+        }
+      ]
+    },
+    {
+      "name": "keeper_close_run",
+      "docs": [
+        "Keeper marks an open keeper run `PARTIAL`. Idempotent if already closed.",
+        "Does not move tokens. A compromised keeper key cannot drain funds here."
+      ],
+      "discriminator": [
+        41,
+        24,
+        31,
+        104,
+        42,
+        8,
+        49,
+        129
+      ],
+      "accounts": [
+        {
+          "name": "keeper",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "owner",
+          "relations": [
+            "user_config"
+          ]
+        },
+        {
+          "name": "user_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  115,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "run_index",
+          "type": "u64"
         }
       ]
     },
@@ -1339,7 +1424,7 @@
     {
       "code": 6017,
       "name": "RunInProgress",
-      "msg": "A run is still in progress"
+      "msg": "Reserved: no longer emitted"
     },
     {
       "code": 6018,
@@ -1369,7 +1454,12 @@
     {
       "code": 6023,
       "name": "RunExpired",
-      "msg": "Open run is older than 24 hours"
+      "msg": "Reserved: no longer emitted"
+    },
+    {
+      "code": 6024,
+      "name": "RentInvalid",
+      "msg": "Owner ATA rent reimbursement is invalid"
     }
   ],
   "types": [
@@ -1412,6 +1502,10 @@
           },
           {
             "name": "fee_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "rent_usdc",
             "type": "u64"
           },
           {
@@ -1621,11 +1715,23 @@
             "type": "u64"
           },
           {
+            "name": "leg_rent_usdc",
+            "docs": [
+              "µUSDC of ATA rent reimbursed per leg. Taken from the old 32-byte `reserved`."
+            ],
+            "type": {
+              "array": [
+                "u32",
+                3
+              ]
+            }
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                32
+                20
               ]
             }
           }

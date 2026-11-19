@@ -8,8 +8,10 @@ import { canonicalName } from "@/lib/jup-prices";
 import { MINTS, NEAR_IPO_NAMES, type PrestocksProduct } from "@/lib/universe";
 
 export const COMPANY_DATA_KEY = "noir3.prestocks.companyData.v1";
+/** Company-data freshness. Not a purchase-run window. */
 export const COMPANY_DATA_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const FUTURE_SLACK_MS = 60 * 60 * 1000;
+/** IPO horizon. Not a purchase-run window. */
 const NEAR_IPO_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
 
 export type IpoStatus = "listed" | "announced" | "rumored" | "none";

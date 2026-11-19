@@ -470,6 +470,9 @@ function entryFromBuyLeg(encoded: string, owner: string, signature: string): His
   offset += 8;
   const fee = view.getBigUint64(offset, true);
   offset += 8;
+  // 138-byte event inserts rent_usdc before ts. The 130-byte layout has ts here.
+  // Rent is not stored on the history row and is not added to the fee.
+  if (bytes.length >= 138) offset += 8;
   const ts = Number(view.getBigInt64(offset, true));
   offset += 8;
   const slot = Number(view.getBigUint64(offset, true));
