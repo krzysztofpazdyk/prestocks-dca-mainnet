@@ -172,13 +172,13 @@ Jeden przycisk **Select Wallet** otwiera listę: Phantom, Solflare i — gdy ust
 
 Sieć portfela jest równa `NEXT_PUBLIC_CLUSTER`: `mainnet` → `solana:mainnet`, w każdym innym przypadku (także brak zmiennej) → `solana:devnet`. Aplikacja nigdy nie wybiera mainnetu sama.
 
-## Mainnet (6.0.0)
+## Mainnet (6.0.1)
 
 To repo (`prestocks-dca-mainnet`) buduje się z `NEXT_PUBLIC_BASE_PATH=/prestocks-dca-mainnet`. Domyślny klaster w kodzie zostaje `devnet`, dopóki build nie ustawi `NEXT_PUBLIC_CLUSTER=mainnet`.
 
 Mainnet wymaga `NEXT_PUBLIC_PREDCA_PROGRAM_ID` (program z briefu) i `NEXT_PUBLIC_RPC_URL`. URL musi być `https` i hostem `*.helius-rpc.com`. Brak albo zły URL pokazuje ekran błędu konfiguracji i nie woła sieci. Klucz w URL jest publiczny (trafia do bundla) — to celowe. Chris zakłada osobny klucz w panelu Helius i ogranicza go przez Allowed Domains do domeny hostingu. Wartości klucza nie commitujemy. `NEXT_PUBLIC_ALLOW_LOCAL_RPC=1` dopuszcza tylko `http://127.0.0.1` i jest błędem buildu produkcyjnego.
 
-Ceny biorą się wyłącznie z Jupiter `/price/v3` (cache tylko w pamięci, co najwyżej 30 s). Zakup ręczny za każdym kliknięciem woła nowy `GET /swap/v2/build`. Portfel użytkownika jest jedynym podpisującym i płatnikiem opłaty. Wysyłka idzie przez RPC (`sendRawTransaction`), nie przez Jupiter `/swap/v2/execute`.
+Ceny biorą się wyłącznie z Jupiter `/price/v3` (cache tylko w pamięci, co najwyżej 30 s). Zakup ręczny za każdym kliknięciem woła nowy `GET /swap/v1/quote?onlyDirectRoutes=true`, a potem `POST /swap/v1/swap-instructions`. Przyjmowana jest tylko trasa bezpośrednia USDC → token. Portfel użytkownika jest jedynym podpisującym i płatnikiem opłaty. Wysyłka idzie przez RPC (`sendRawTransaction`), nie przez Jupiter `/swap/v2/execute`.
 
 **Privy:** ta sama aplikacja (`NEXT_PUBLIC_PRIVY_APP_ID`). Chris włącza w dashboardzie Privy Solana mainnet i dopisuje domenę hostingu do allowed origins. App Secret nie trafia do repo.
 

@@ -2849,6 +2849,15 @@ function usePredcaImpl() {
         return { err: null };
       },
       onPreview: (lines: BuyPreviewLine[]) => setBuyPreview({ lines, at: Date.now() }),
+      loadLookupTables: async (addresses: string[]) => {
+        const out: Record<string, string[]> = {};
+        for (const address of addresses) {
+          const found = await connection.getAddressLookupTable(new PublicKey(address));
+          if (!found.value) throw new Error("lookup table missing");
+          out[address] = found.value.state.addresses.map((key) => key.toBase58());
+        }
+        return out;
+      },
     };
   }
 
@@ -2913,7 +2922,8 @@ function usePredcaImpl() {
     );
     if (!result.prepared || result.prepared.legs.length === 0) {
       pendingMainnetRef.current = null;
-      setBuyPreview(null);
+      if (result.preview.length > 0) setBuyPreview({ lines: result.preview, at: Date.now() });
+      else setBuyPreview(null);
       reportError(result.message);
       return null;
     }

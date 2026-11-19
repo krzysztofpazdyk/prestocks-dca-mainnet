@@ -255,32 +255,42 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
           <ul className="mt-3 space-y-3">
             {preview.lines.map((line) => (
               <li key={`${line.mint}-${line.leg}`} className="text-sm text-[#e8eef5]">
-                <p>
-                  {line.name}: {line.usdc.toFixed(2)} USDC → {line.uiTokens.toFixed(6)} / min {line.minUiTokens.toFixed(6)}
-                </p>
-                <p className="text-xs text-[#8b95a8]">
-                  {t("mainnet.feeIncluded")}
-                  {line.effectivePrice != null ? ` · ${line.effectivePrice.toFixed(4)} USD` : ""}
-                  {line.usdPrice != null ? ` · ${line.usdPrice.toFixed(4)} USD` : ""}
-                </p>
-                <p className="text-xs text-[#8b95a8]">
-                  {t("mainnet.networkFee")}: {solText(line.networkFeeLamports)} SOL
-                  {line.ataRentLamports > 0
-                    ? ` · ${t("mainnet.ataRent")}: ${solText(line.ataRentLamports)} SOL`
-                    : ""}
-                </p>
-                <p className="text-xs leading-relaxed text-[#c5cedb]">{line.feeText}</p>
+                {line.skipped ? (
+                  <p>
+                    {line.name}: {line.skipReason}
+                  </p>
+                ) : (
+                  <>
+                    <p>
+                      {line.name}: {line.usdc.toFixed(2)} USDC → {line.uiTokens.toFixed(6)} / min {line.minUiTokens.toFixed(6)}
+                    </p>
+                    <p className="text-xs text-[#8b95a8]">
+                      {t("mainnet.feeIncluded")}
+                      {line.effectivePrice != null ? ` · ${line.effectivePrice.toFixed(4)} USD` : ""}
+                      {line.usdPrice != null ? ` · ${line.usdPrice.toFixed(4)} USD` : ""}
+                    </p>
+                    <p className="text-xs text-[#8b95a8]">
+                      {t("mainnet.networkFee")}: {solText(line.networkFeeLamports)} SOL
+                      {line.ataRentLamports > 0
+                        ? ` · ${t("mainnet.ataRent")}: ${solText(line.ataRentLamports)} SOL`
+                        : ""}
+                    </p>
+                    <p className="text-xs leading-relaxed text-[#c5cedb]">{line.feeText}</p>
+                  </>
+                )}
               </li>
             ))}
           </ul>
-          <button
-            type="button"
-            disabled={busy != null}
-            onClick={() => void signBuy()}
-            className="mt-3 rounded border border-[#2dd4bf66] px-3 py-1.5 text-xs uppercase tracking-wider text-[#2dd4bf] disabled:opacity-40"
-          >
-            {t("mainnet.sign")}
-          </button>
+          {preview.lines.some((line) => !line.skipped) ? (
+            <button
+              type="button"
+              disabled={busy != null}
+              onClick={() => void signBuy()}
+              className="mt-3 rounded border border-[#2dd4bf66] px-3 py-1.5 text-xs uppercase tracking-wider text-[#2dd4bf] disabled:opacity-40"
+            >
+              {t("mainnet.sign")}
+            </button>
+          ) : null}
         </section>
       ) : null}
 

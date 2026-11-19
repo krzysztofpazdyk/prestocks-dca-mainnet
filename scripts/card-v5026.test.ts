@@ -679,7 +679,7 @@ test("owner_ata_missing stays queued and does not add a wallet-prep card", () =>
   assert.equal(overview.includes("Przygotuj portfel"), false);
   assert.equal(settings.includes("Przygotuj portfel"), false);
   assert.match(overview, /account\.updating/);
-  assert.equal(APP_VERSION, "6.0.0");
+  assert.equal(APP_VERSION, "6.0.1");
 });
 
 test("receipt snapshot skips a placeholder, a bad sha, and an unknown version", async () => {
