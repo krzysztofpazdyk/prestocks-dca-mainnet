@@ -1,7 +1,8 @@
 /**
- * Build, simulate, sign, and send one manual run.
- * Each leg is a fresh /swap/v2/build. A quote older than 30s is built again
- * before the signature. Send goes to the configured RPC, never to Jupiter execute.
+ * Build and preview one manual run, then sign it in a second step.
+ * Preview never calls the wallet. Sign refreshes a quote older than 30s
+ * with a new /swap/v2/build and a new blockhash before signAll.
+ * Send goes to the configured RPC, never to Jupiter execute.
  */
 
 import {
@@ -28,6 +29,7 @@ import {
   parseJupBuild,
   planManualBuy,
   txPacketBytes,
+  type BuyPlan,
   type BuyPreviewLine,
   type JupBuild,
   type RunSnap,
@@ -45,9 +47,20 @@ export type PreparedLeg = {
   mint: string;
   tx: VersionedTransaction;
   ataTx: VersionedTransaction | null;
+  /** True when CreateIdempotent must land before the buy leg is simulated. */
+  ataFirst: boolean;
   build: JupBuild;
   builtAt: number;
   preview: BuyPreviewLine;
+};
+
+export type PreparedOwnerBuy = {
+  legs: PreparedLeg[];
+  locale: "pl" | "en";
+  runIndex: bigint;
+  mints: string[];
+  usdcRaw: bigint;
+  slippageBps: number;
 };
 
 export type LegOutcome = {
@@ -66,6 +79,7 @@ export type OwnerBuyResult = {
   signatures: string[];
   preview: BuyPreviewLine[];
   fetches: string[];
+  prepared: PreparedOwnerBuy | null;
 };
 
 export type OwnerBuyDeps = {
@@ -101,6 +115,7 @@ export type OwnerBuyDeps = {
 };
 
 const PLACEHOLDER_CU = 200_000;
+const SIM = { sigVerify: false as const, replaceRecentBlockhash: true as const };
 
 function unavailable(locale: "pl" | "en"): string {
   return locale === "en" ? PRICE_UNAVAILABLE_EN : PRICE_UNAVAILABLE_PL;
@@ -131,7 +146,7 @@ async function readBuild(
   return parseJupBuild(json, expect);
 }
 
-function ataOnlyTx(owner: PublicKey, mint: string, blockhash: string): VersionedTransaction {
+export function ataOnlyTx(owner: PublicKey, mint: string, blockhash: string): VersionedTransaction {
   const mintKey = new PublicKey(mint);
   const ix = createAssociatedTokenAccountIdempotentInstruction(
     owner,
@@ -150,17 +165,37 @@ function ataOnlyTx(owner: PublicKey, mint: string, blockhash: string): Versioned
 }
 
 function failureMessage(err: unknown, locale: "pl" | "en"): string {
-  if (err instanceof Error && /Error Number:|SlippageExceeded|custom program error/.test(err.message)) {
-    return mapBuyError(err, locale);
-  }
   return mapBuyError(err, locale);
 }
 
-export async function runOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResult> {
+type OpenPlan = Extract<BuyPlan, { kind: "open" | "continue" }>;
+
+type ChosenLeg = {
+  build: JupBuild;
+  tx: VersionedTransaction;
+  ataTx: VersionedTransaction | null;
+  ataFirst: boolean;
+};
+
+function sessionOf(plan: OpenPlan, legs: PreparedLeg[], locale: "pl" | "en"): PreparedOwnerBuy {
+  return {
+    legs,
+    locale,
+    runIndex: plan.runIndex,
+    mints: plan.mints,
+    usdcRaw: plan.usdcRaw,
+    slippageBps: plan.slippageBps,
+  };
+}
+
+/**
+ * Quote, assemble, and show the preview. Does not sign and does not send.
+ * A missing ATA that does not fit beside the buy is not simulated alone.
+ */
+export async function previewOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResult> {
   const locale = deps.locale ?? "pl";
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
-  const fetchImpl = deps.fetchImpl ?? fetch;
   const fetches: string[] = [];
   const empty = (message: string, blocked = false, preview: BuyPreviewLine[] = []): OwnerBuyResult => ({
     ok: false,
@@ -170,135 +205,22 @@ export async function runOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResult> {
     signatures: [],
     preview,
     fetches,
+    prepared: null,
   });
 
   const plan = planManualBuy(deps.card, deps.requestedMints, Math.floor(now() / 1000));
-  if (plan.kind === "blocked") {
-    return {
-      ...empty(locale === "en" ? plan.messageEn : plan.messagePl, true),
-    };
-  }
+  if (plan.kind === "blocked") return empty(locale === "en" ? plan.messageEn : plan.messagePl, true);
   if (plan.kind === "done" || plan.usdcRaw <= BigInt(0)) {
     return empty(locale === "en" ? "Nothing left to buy." : "Nie ma brakujących nóg.");
   }
-  if (!deps.blockhash || !deps.simulate || !deps.send || (!deps.signAll && !deps.signOne)) {
+  if (!deps.blockhash || !deps.simulate) {
     throw new OwnerBuyError("config", "Buy is not configured");
   }
 
-  const quoteMaxAgeMs = deps.quoteMaxAgeMs ?? QUOTE_MAX_AGE_MS;
-  const legGapMs = deps.legGapMs ?? LEG_GAP_MS;
-  const taker = deps.userConfig.toBase58();
-  const blockhash = deps.blockhash;
-  const simulate = deps.simulate;
-
-  const loadLeg = async (leg: number, mint: string): Promise<PreparedLeg> => {
-    const destination = ataFor(deps.owner, mint).toBase58();
-    const started = now();
-    let chosen: { build: JupBuild; tx: VersionedTransaction; ataTx: VersionedTransaction | null } | null =
-      null;
-    for (const maxBytes of MAX_BYTES_STEPS) {
-      const url = jupBuildUrl({
-        outputMint: mint,
-        amount: plan.usdcRaw,
-        taker,
-        destinationTokenAccount: destination,
-        slippageBps: plan.slippageBps,
-        maxBytes,
-      });
-      fetches.push(url);
-      const build = await readBuild(url, fetchImpl, { outputMint: mint, amount: plan.usdcRaw });
-      const hash = await blockhash();
-      const missingAta = deps.ataExists?.[mint] === false;
-      const base = {
-        owner: deps.owner,
-        config: deps.config,
-        userConfig: deps.userConfig,
-        vault: deps.vault,
-        programId: deps.programId,
-        build,
-        runIndex: plan.runIndex,
-        leg,
-        mints: plan.mints,
-        recentBlockhash: hash,
-        cuLimit: PLACEHOLDER_CU,
-        cuPriceMicroLamports: deps.cuPriceMicroLamports ?? DEFAULT_CU_PRICE,
-        outputMint: mint,
-      };
-      let withAta: VersionedTransaction;
-      try {
-        withAta = assembleOwnerBuy({ ...base, createAta: missingAta });
-        if (txPacketBytes(withAta) <= PACKET_LIMIT) {
-          chosen = { build, tx: withAta, ataTx: null };
-          break;
-        }
-      } catch {
-        // A route that cannot be encoded is too big. Ask Jupiter for a shorter one.
-      }
-      if (missingAta) {
-        try {
-          const bare = assembleOwnerBuy({ ...base, createAta: false });
-          const ataTx = ataOnlyTx(deps.owner, mint, hash);
-          if (txPacketBytes(bare) <= PACKET_LIMIT && txPacketBytes(ataTx) <= PACKET_LIMIT) {
-            chosen = { build, tx: bare, ataTx };
-            break;
-          }
-        } catch {
-          /* still too big */
-        }
-      }
-    }
-    if (!chosen) {
-      throw new OwnerBuyError(
-        "size",
-        locale === "en" ? "The transaction is too large." : "Transakcja jest za duża.",
-      );
-    }
-    const sim = await simulate(chosen.tx, { sigVerify: false, replaceRecentBlockhash: true });
-    if (sim.err) {
-      const text = [...(sim.logs ?? []), typeof sim.err === "string" ? sim.err : JSON.stringify(sim.err)].join("\n");
-      throw Object.assign(new Error(text), { logs: sim.logs, err: sim.err });
-    }
-    const units = Math.max(1_000, Math.ceil((sim.units ?? PLACEHOLDER_CU) * 1.2));
-    const fitted = assembleOwnerBuy({
-      owner: deps.owner,
-      config: deps.config,
-      userConfig: deps.userConfig,
-      vault: deps.vault,
-      programId: deps.programId,
-      build: chosen.build,
-      runIndex: plan.runIndex,
-      leg,
-      mints: plan.mints,
-      recentBlockhash: chosen.tx.message.recentBlockhash,
-      cuLimit: units,
-      cuPriceMicroLamports: deps.cuPriceMicroLamports ?? DEFAULT_CU_PRICE,
-      createAta: chosen.ataTx == null && deps.ataExists?.[mint] === false,
-      outputMint: mint,
-    });
-    return {
-      leg,
-      mint,
-      tx: fitted,
-      ataTx: chosen.ataTx,
-      build: chosen.build,
-      builtAt: started,
-      preview: buyPreviewLine({
-        mint,
-        leg,
-        usdcRaw: plan.usdcRaw,
-        outAmount: chosen.build.outAmount,
-        minOut: chosen.build.otherAmountThreshold,
-        multiplier: deps.multipliers?.[mint] ?? 1,
-        usdPrice: deps.usdPrices?.[mint] ?? null,
-        networkFeeLamports: deps.networkFeeLamports ?? 5_000,
-        ataRentLamports: deps.ataExists?.[mint] === false ? (deps.ataRentLamports ?? 0) : 0,
-        locale,
-      }),
-    };
-  };
-
+  const loadLeg = makeLoader(deps, plan, fetches, locale, now);
   const prepared: PreparedLeg[] = [];
   const outcomes: LegOutcome[] = [];
+  const legGapMs = deps.legGapMs ?? LEG_GAP_MS;
 
   for (let i = 0; i < plan.legs.length; i++) {
     if (i > 0) await sleep(legGapMs);
@@ -318,18 +240,107 @@ export async function runOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResult> {
     }
   }
 
-  const fresh: PreparedLeg[] = [];
-  for (let i = 0; i < prepared.length; i++) {
-    const row = prepared[i];
+  if (prepared.length === 0) {
+    return {
+      ok: false,
+      blocked: false,
+      message: outcomes[0]?.message ?? unavailable(locale),
+      outcomes,
+      signatures: [],
+      preview: [],
+      fetches,
+      prepared: null,
+    };
+  }
+
+  const lines = prepared.map((row) => row.preview);
+  deps.onPreview?.(lines);
+  return {
+    ok: outcomes.length === 0,
+    blocked: false,
+    message: outcomes[0]?.message ?? null,
+    outcomes,
+    signatures: [],
+    preview: lines,
+    fetches,
+    prepared: sessionOf(plan, prepared, locale),
+  };
+}
+
+/**
+ * Sign a preview. A quote older than 30s is built again first.
+ * A separate ATA is confirmed before the buy leg is built and simulated.
+ */
+export async function signPreparedOwnerBuy(
+  deps: OwnerBuyDeps,
+  prepared: PreparedOwnerBuy,
+): Promise<OwnerBuyResult> {
+  const locale = prepared.locale;
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const fetches: string[] = [];
+  const fail = (message: string, outcomes: LegOutcome[], preview: BuyPreviewLine[]): OwnerBuyResult => ({
+    ok: false,
+    blocked: false,
+    message,
+    outcomes,
+    signatures: [],
+    preview,
+    fetches,
+    prepared,
+  });
+  if (!deps.blockhash || !deps.simulate || !deps.send || (!deps.signAll && !deps.signOne)) {
+    throw new OwnerBuyError("config", "Buy is not configured");
+  }
+  if (prepared.legs.length === 0) {
+    return fail(locale === "en" ? "Nothing left to buy." : "Nie ma brakujących nóg.", [], []);
+  }
+
+  const plan: OpenPlan = {
+    kind: "continue",
+    runIndex: prepared.runIndex,
+    legs: prepared.legs.map((row) => row.leg),
+    mints: prepared.mints,
+    usdcRaw: prepared.usdcRaw,
+    slippageBps: prepared.slippageBps,
+  };
+  const loadLeg = makeLoader(deps, plan, fetches, locale, now);
+  const quoteMaxAgeMs = deps.quoteMaxAgeMs ?? QUOTE_MAX_AGE_MS;
+  const legGapMs = deps.legGapMs ?? LEG_GAP_MS;
+  const outcomes: LegOutcome[] = [];
+  const signatures: string[] = [];
+  const ready: PreparedLeg[] = [];
+
+  for (let i = 0; i < prepared.legs.length; i++) {
+    const row = prepared.legs[i];
+    if (row.ataFirst) {
+      try {
+        const ataSig = await submitAta(deps, row.mint);
+        signatures.push(ataSig);
+        if (i > 0) await sleep(legGapMs);
+        const rebuilt = await loadLeg(row.leg, row.mint, { forceAtaExists: true });
+        ready.push(rebuilt);
+      } catch (err) {
+        if (isUnavailable(err)) return fail(unavailable(locale), outcomes, prepared.legs.map((item) => item.preview));
+        outcomes.push({
+          leg: row.leg,
+          mint: row.mint,
+          ok: false,
+          signature: null,
+          message: failureMessage(err, locale),
+        });
+      }
+      continue;
+    }
     if (now() - row.builtAt <= quoteMaxAgeMs) {
-      fresh.push(row);
+      ready.push(row);
       continue;
     }
     if (i > 0) await sleep(legGapMs);
     try {
-      fresh.push(await loadLeg(row.leg, row.mint));
+      ready.push(await loadLeg(row.leg, row.mint));
     } catch (err) {
-      if (isUnavailable(err)) return empty(unavailable(locale));
+      if (isUnavailable(err)) return fail(unavailable(locale), outcomes, prepared.legs.map((item) => item.preview));
       outcomes.push({
         leg: row.leg,
         mint: row.mint,
@@ -340,67 +351,55 @@ export async function runOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResult> {
     }
   }
 
-  if (fresh.length === 0) {
+  if (ready.length === 0) {
     return {
       ok: false,
       blocked: false,
       message: outcomes[0]?.message ?? unavailable(locale),
       outcomes,
-      signatures: [],
+      signatures,
       preview: [],
       fetches,
+      prepared,
     };
   }
 
-  deps.onPreview?.(fresh.map((row) => row.preview));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-
-  const batch: VersionedTransaction[] = [];
-  for (const row of fresh) {
-    if (row.ataTx) batch.push(row.ataTx);
-    batch.push(row.tx);
-  }
+  const lines = ready.map((row) => row.preview);
+  deps.onPreview?.(lines);
   let signed: VersionedTransaction[];
   try {
-    signed = deps.signAll ? await deps.signAll(batch) : await signSequential(batch, deps.signOne!);
+    signed = await signTxs(ready.map((row) => row.tx), deps);
   } catch (err) {
     return {
       ok: false,
       blocked: false,
       message: failureMessage(err, locale),
       outcomes,
-      signatures: [],
-      preview: fresh.map((row) => row.preview),
+      signatures,
+      preview: lines,
       fetches,
+      prepared,
     };
   }
 
-  const signatures: string[] = [];
-  let cursor = 0;
-  for (const row of fresh) {
-    const txs = row.ataTx ? [signed[cursor], signed[cursor + 1]] : [signed[cursor]];
-    cursor += txs.length;
-    let legSig: string | null = null;
-    let legErr: unknown = null;
-    for (const tx of txs) {
-      try {
-        const signature = await deps.send!(tx.serialize());
-        const confirmed = deps.confirm ? await deps.confirm(signature) : { err: null };
-        if (confirmed.err) throw confirmed.err;
-        signatures.push(signature);
-        legSig = signature;
-      } catch (err) {
-        legErr = err;
-        break;
-      }
+  for (let i = 0; i < ready.length; i++) {
+    const row = ready[i];
+    const tx = signed[i];
+    try {
+      const signature = await deps.send!(tx.serialize());
+      const confirmed = deps.confirm ? await deps.confirm(signature) : { err: null };
+      if (confirmed.err) throw confirmed.err;
+      signatures.push(signature);
+      outcomes.push({ leg: row.leg, mint: row.mint, ok: true, signature, message: null });
+    } catch (err) {
+      outcomes.push({
+        leg: row.leg,
+        mint: row.mint,
+        ok: false,
+        signature: null,
+        message: failureMessage(err, locale),
+      });
     }
-    outcomes.push({
-      leg: row.leg,
-      mint: row.mint,
-      ok: legErr == null,
-      signature: legSig,
-      message: legErr == null ? null : failureMessage(legErr, locale),
-    });
   }
 
   return {
@@ -409,8 +408,160 @@ export async function runOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResult> {
     message: outcomes.find((row) => !row.ok)?.message ?? null,
     outcomes,
     signatures,
-    preview: fresh.map((row) => row.preview),
+    preview: lines,
     fetches,
+    prepared,
+  };
+}
+
+async function submitAta(deps: OwnerBuyDeps, mint: string): Promise<string> {
+  const hash = await deps.blockhash!();
+  const ataTx = ataOnlyTx(deps.owner, mint, hash);
+  const [signed] = await signTxs([ataTx], deps);
+  const signature = await deps.send!(signed.serialize());
+  const confirmed = deps.confirm ? await deps.confirm(signature) : { err: null };
+  if (confirmed.err) throw confirmed.err;
+  return signature;
+}
+
+async function signTxs(txs: VersionedTransaction[], deps: OwnerBuyDeps): Promise<VersionedTransaction[]> {
+  if (deps.signAll) return deps.signAll(txs);
+  return signSequential(txs, deps.signOne!);
+}
+
+function makeLoader(
+  deps: OwnerBuyDeps,
+  plan: OpenPlan,
+  fetches: string[],
+  locale: "pl" | "en",
+  now: () => number,
+) {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const blockhash = deps.blockhash!;
+  const simulate = deps.simulate!;
+  return async function loadLeg(
+    leg: number,
+    mint: string,
+    opts?: { forceAtaExists?: boolean },
+  ): Promise<PreparedLeg> {
+    const destination = ataFor(deps.owner, mint).toBase58();
+    const started = now();
+    const missingAta = opts?.forceAtaExists ? false : deps.ataExists?.[mint] === false;
+    const taker = deps.userConfig.toBase58();
+    let chosen: ChosenLeg | null = null;
+    for (const maxBytes of MAX_BYTES_STEPS) {
+      const url = jupBuildUrl({
+        outputMint: mint,
+        amount: plan.usdcRaw,
+        taker,
+        destinationTokenAccount: destination,
+        slippageBps: plan.slippageBps,
+        maxBytes,
+      });
+      fetches.push(url);
+      const build = await readBuild(url, fetchImpl, { outputMint: mint, amount: plan.usdcRaw });
+      const hash = await blockhash();
+      const base = {
+        owner: deps.owner,
+        config: deps.config,
+        userConfig: deps.userConfig,
+        vault: deps.vault,
+        programId: deps.programId,
+        build,
+        runIndex: plan.runIndex,
+        leg,
+        mints: plan.mints,
+        recentBlockhash: hash,
+        cuLimit: PLACEHOLDER_CU,
+        cuPriceMicroLamports: deps.cuPriceMicroLamports ?? DEFAULT_CU_PRICE,
+        outputMint: mint,
+      };
+      if (!missingAta) {
+        try {
+          const bare = assembleOwnerBuy({ ...base, createAta: false });
+          if (txPacketBytes(bare) <= PACKET_LIMIT) {
+            chosen = { build, tx: bare, ataTx: null, ataFirst: false };
+            break;
+          }
+        } catch {
+          /* ask Jupiter for a shorter route */
+        }
+        continue;
+      }
+      let withAta: VersionedTransaction | null = null;
+      try {
+        withAta = assembleOwnerBuy({ ...base, createAta: true });
+      } catch {
+        withAta = null;
+      }
+      if (withAta && txPacketBytes(withAta) <= PACKET_LIMIT) {
+        chosen = { build, tx: withAta, ataTx: null, ataFirst: false };
+        break;
+      }
+      try {
+        const bare = assembleOwnerBuy({ ...base, createAta: false });
+        const ataTx = ataOnlyTx(deps.owner, mint, hash);
+        if (txPacketBytes(bare) <= PACKET_LIMIT && txPacketBytes(ataTx) <= PACKET_LIMIT) {
+          // Do not simulate the buy until the ATA exists. The bare packet is not sent.
+          chosen = { build, tx: bare, ataTx, ataFirst: true };
+          break;
+        }
+      } catch {
+        /* still too big */
+      }
+    }
+    if (!chosen) {
+      throw new OwnerBuyError(
+        "size",
+        locale === "en" ? "The transaction is too large." : "Transakcja jest za duża.",
+      );
+    }
+    let tx = chosen.tx;
+    if (!chosen.ataFirst) {
+      const sim = await simulate(tx, SIM);
+      if (sim.err) {
+        const text = [...(sim.logs ?? []), typeof sim.err === "string" ? sim.err : JSON.stringify(sim.err)].join("\n");
+        throw Object.assign(new Error(text), { logs: sim.logs, err: sim.err });
+      }
+      const units = Math.max(1_000, Math.ceil((sim.units ?? PLACEHOLDER_CU) * 1.2));
+      tx = assembleOwnerBuy({
+        owner: deps.owner,
+        config: deps.config,
+        userConfig: deps.userConfig,
+        vault: deps.vault,
+        programId: deps.programId,
+        build: chosen.build,
+        runIndex: plan.runIndex,
+        leg,
+        mints: plan.mints,
+        recentBlockhash: chosen.tx.message.recentBlockhash,
+        cuLimit: units,
+        cuPriceMicroLamports: deps.cuPriceMicroLamports ?? DEFAULT_CU_PRICE,
+        createAta: missingAta,
+        outputMint: mint,
+      });
+    }
+    return {
+      leg,
+      mint,
+      tx,
+      ataTx: chosen.ataTx,
+      ataFirst: chosen.ataFirst,
+      build: chosen.build,
+      builtAt: started,
+      preview: buyPreviewLine({
+        mint,
+        leg,
+        usdcRaw: plan.usdcRaw,
+        outAmount: chosen.build.outAmount,
+        minOut: chosen.build.otherAmountThreshold,
+        multiplier: deps.multipliers?.[mint] ?? 1,
+        usdPrice: deps.usdPrices?.[mint] ?? null,
+        networkFeeLamports: deps.networkFeeLamports ?? 5_000,
+        ataRentLamports: missingAta ? (deps.ataRentLamports ?? 0) : 0,
+        locale,
+      }),
+    };
   };
 }
 

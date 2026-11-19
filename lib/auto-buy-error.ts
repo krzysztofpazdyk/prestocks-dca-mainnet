@@ -26,6 +26,14 @@ const PREDCA_NAME_TO_CODE: Record<string, number> = {
   pricejumptoolarge: 6013,
   mathoverflow: 6014,
   zerotokenamount: 6015,
+  vaultdeltamismatch: 6016,
+  runinprogress: 6017,
+  legalreadydone: 6018,
+  invalidleg: 6019,
+  runoriginmismatch: 6020,
+  notpaused: 6021,
+  mintnotallowed: 6022,
+  runexpired: 6023,
 };
 
 const STATUS_ERROR_PREFIXES = ["Auto-zakup nieudany:", "Auto-buy failed:"];

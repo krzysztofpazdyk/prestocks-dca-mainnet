@@ -6,7 +6,7 @@
  * SpaceX reference prices are SPCXx / SPCX `usdPrice` (already post 5:1 split).
  */
 
-import { effectiveUiMultiplier } from "@/lib/scaled-ui";
+import { effectiveUiMultiplier, uiMultiplierFromMintAccount } from "@/lib/scaled-ui";
 import { MINTS, REFERENCE_MINTS } from "@/lib/universe";
 
 export const JUP_PRICE_DEFAULT = "https://api.jup.ag/price/v3";
@@ -45,6 +45,8 @@ export type JupQuote = {
   multiplierChange: boolean;
   /** Jupiter scaledUiConfig effective multiplier. 1 when the extension is absent. */
   uiMultiplier?: number;
+  /** True only when this response included `scaledUiConfig`. A mint RPC read may fill the rest. */
+  scaledUiFromJupiter?: boolean;
 };
 
 export type JupPrices = {
@@ -178,6 +180,7 @@ function blankQuote(name: string, mint: string): JupQuote {
     liquidityUsd: null,
     multiplierChange: false,
     uiMultiplier: 1,
+    scaledUiFromJupiter: false,
   };
 }
 
@@ -207,7 +210,44 @@ function parseOne(name: string, mint: string, row: unknown, now: number): JupQuo
     liquidityUsd: finiteNonNeg(rec.liquidity),
     multiplierChange: multiplierChanging(rec.scaledUiConfig, now),
     uiMultiplier: effectiveUiMultiplier(rec.scaledUiConfig, now),
+    scaledUiFromJupiter:
+      rec.scaledUiConfig != null && typeof rec.scaledUiConfig === "object",
   };
+}
+
+/**
+ * When Jupiter omitted `scaledUiConfig`, read the mint account once.
+ * The shared 30s price cache is not rewritten.
+ */
+export async function applyMintUiMultipliers(
+  prices: JupPrices,
+  readMint: (mint: string) => Promise<Uint8Array | null>,
+  nowSec = Math.floor(Date.now() / 1000),
+): Promise<JupPrices> {
+  const quotes: Record<string, JupQuote> = {};
+  await Promise.all(
+    Object.entries(prices.quotes).map(async ([name, quote]) => {
+      if (quote.scaledUiFromJupiter) {
+        quotes[name] = quote;
+        return;
+      }
+      let data: Uint8Array | null = null;
+      try {
+        data = await readMint(quote.mint);
+      } catch {
+        data = null;
+      }
+      if (!data) {
+        quotes[name] = quote;
+        return;
+      }
+      quotes[name] = {
+        ...quote,
+        uiMultiplier: uiMultiplierFromMintAccount(data, nowSec),
+      };
+    }),
+  );
+  return { ...prices, quotes };
 }
 
 /** Quotes for every universe name. Unknown mints (OURA, xAI) are ignored. */

@@ -392,6 +392,19 @@
         {
           "name": "system_program",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "program",
+          "docs": [
+            "This program. `program_data` must be its BPF upgradeable ProgramData."
+          ],
+          "address": "4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF"
+        },
+        {
+          "name": "program_data",
+          "docs": [
+            "Upgrade authority is read from the loader, not from the config being created."
+          ]
         }
       ],
       "args": []
@@ -1347,6 +1360,16 @@
       "code": 6021,
       "name": "NotPaused",
       "msg": "Config must be paused before it can be closed"
+    },
+    {
+      "code": 6022,
+      "name": "MintNotAllowed",
+      "msg": "Mint is not on the PreStocks allowlist"
+    },
+    {
+      "code": 6023,
+      "name": "RunExpired",
+      "msg": "Open run is older than 24 hours"
     }
   ],
   "types": [

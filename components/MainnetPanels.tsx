@@ -6,6 +6,7 @@ import { isMainnetCluster } from "@/lib/cluster";
 import { PRESTOCKS_URL } from "@/lib/disclosures";
 import { useIsClient } from "@/lib/hooks/useIsClient";
 import { executedBuyPriceUsd } from "@/lib/mainnet-card";
+import { openManualRetry } from "@/lib/mainnet-buy-guard";
 import { progressLabel, type RunSnap } from "@/lib/owner-buy";
 import { getBuyPreview, subscribeBuyPreview } from "@/lib/buy-preview-store";
 import { lamportsToSol, onboardingRent, type OnboardingRent } from "@/lib/rent-quote";
@@ -73,6 +74,7 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
       }
     : null;
   const progress = snap && nowSec > 0 ? progressLabel(snap, nowSec, lang) : null;
+  const retryOpen = openManualRetry(snap, nowSec);
   const priceDown = predca.jupPrices.source === "unavailable";
 
   function acceptRisks() {
@@ -87,6 +89,33 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
     try {
       const sig = await predca.activateTokens(picked);
       setNote(sig);
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function retryMissing() {
+    if (!retryOpen || !snap) return;
+    setBusy("retry");
+    setNote(null);
+    try {
+      await predca.simulateBuy(snap.runMints, "retry");
+      setNote(predca.lastTxError());
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function signBuy() {
+    setBusy("sign");
+    setNote(null);
+    try {
+      const sig = await predca.signMainnetBuy();
+      setNote(sig ?? predca.lastTxError());
     } catch (err) {
       setNote(err instanceof Error ? err.message : String(err));
     } finally {
@@ -201,8 +230,8 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
           </button>
           <button
             type="button"
-            disabled={busy != null}
-            onClick={() => void predca.simulateBuy(picked.slice(0, 3))}
+            disabled={!retryOpen || busy != null}
+            onClick={() => void retryMissing()}
             className="rounded border border-[#1e2633] px-3 py-1.5 text-xs uppercase tracking-wider text-[#8b95a8] disabled:opacity-40"
           >
             {t("mainnet.retry")}
@@ -244,6 +273,14 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
               </li>
             ))}
           </ul>
+          <button
+            type="button"
+            disabled={busy != null}
+            onClick={() => void signBuy()}
+            className="mt-3 rounded border border-[#2dd4bf66] px-3 py-1.5 text-xs uppercase tracking-wider text-[#2dd4bf] disabled:opacity-40"
+          >
+            {t("mainnet.sign")}
+          </button>
         </section>
       ) : null}
 

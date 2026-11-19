@@ -25,6 +25,8 @@ import { shown, translate } from "@/lib/i18n";
 import { formatDollars } from "@/lib/number-format";
 import { decodeUserConfig, type UserCard } from "@/lib/user-config";
 import { textKeepingSignature } from "@/lib/vault-follow-up";
+import { isMainnetCluster } from "@/lib/cluster";
+import { USDC_MAINNET_MINT } from "@/lib/universe";
 
 export const DEFAULT_PROGRAM_ID =
   "Eb3TFLeYi3dHZwoKCBvvUpx3gMnP2XdmMXX3rstUpdwC";
@@ -39,6 +41,7 @@ export const MOCK_USDC_MINT =
 const PREDCA_ERROR_CODES = [
   6000, 6001, 6002, 6003, 6004, 6005, 6006, 6007,
   6008, 6009, 6010, 6011, 6012, 6013, 6014, 6015,
+  6016, 6017, 6018, 6019, 6020, 6021, 6022, 6023,
 ] as const;
 
 /** Polish program sentences. Values come from i18n so the wording stays one place. */
@@ -57,15 +60,29 @@ export function programId(): PublicKey {
   return new PublicKey(raw);
 }
 
-/** Localnet mock mint — set after creating mint on validator. Empty = not configured. */
-export function usdcMintOrNull(): PublicKey | null {
-  const raw = process.env.NEXT_PUBLIC_USDC_MINT?.trim();
+/**
+ * USDC mint for this cluster.
+ * Mainnet is always the canonical mint. Env cannot point it at the devnet mock.
+ * Devnet stays empty until NEXT_PUBLIC_USDC_MINT is set.
+ */
+export function usdcMintOrNull(
+  env: Record<string, string | undefined> = process.env,
+): PublicKey | null {
+  if (isMainnetCluster(env)) return new PublicKey(USDC_MAINNET_MINT);
+  const raw = env.NEXT_PUBLIC_USDC_MINT?.trim();
   if (!raw) return null;
   try {
     return new PublicKey(raw);
   } catch {
     return null;
   }
+}
+
+/** Hint shown next to a missing ATA or an empty USDC balance. */
+export function usdcMintHint(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  return usdcMintOrNull(env)?.toBase58() ?? MOCK_USDC_MINT;
 }
 
 /** Public Solana Devnet RPC (no API key). Helius needs ?api-key= and returns 401 without it. */

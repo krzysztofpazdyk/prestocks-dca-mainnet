@@ -36,6 +36,27 @@ import {
 } from "@/lib/prestocks";
 import type { PrestocksProduct, RankResult, RankRow } from "@/lib/universe";
 
+/** Drop live prices before a ranking touches sessionStorage. Names and scores stay. */
+const STORED_PRICE_KEY = /price|premium/i;
+
+function stripRow<T extends object>(row: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (STORED_PRICE_KEY.test(key)) continue;
+    out[key] = value;
+  }
+  return out as T;
+}
+
+function stripStoredRank(rank: RankResult): RankResult {
+  return {
+    ...rank,
+    top3: rank.top3.map((row) => stripRow(row)),
+    scores: rank.scores.map((row) => stripRow(row)),
+    products: rank.products.map((row) => stripRow(row)),
+  };
+}
+
 type RankStore = {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -86,7 +107,7 @@ export function parseRankSession(
     if (!isJevRanking(parsed.rank)) return null;
     if (parsed.prefsKey !== prefsKeyNow) return null;
     if (typeof parsed.savedAt !== "number" || !Number.isFinite(parsed.savedAt)) return null;
-    return { rank: parsed.rank, savedAt: parsed.savedAt };
+    return { rank: stripStoredRank(parsed.rank), savedAt: parsed.savedAt };
   } catch {
     return null;
   }
@@ -96,7 +117,7 @@ export function saveRankSession(rank: RankResult, storage?: RankStore) {
   if (!isJevRanking(rank)) return;
   const envelope = {
     v: 2 as const,
-    rank,
+    rank: stripStoredRank(rank),
     prefsKey: rankPrefsKey(),
     savedAt: Date.now(),
   };

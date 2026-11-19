@@ -59,6 +59,7 @@ import {
   closeMarkFromTransaction,
   createHistoryRefreshQueue,
   entriesFromTransaction,
+  foldBuyLegEntries,
   fetchHistoryEvents,
   historyIncrementalQuery,
   historyReadsArmed,
@@ -148,12 +149,22 @@ import { getLocaleSnapshot, type Locale } from "@/lib/locale-store";
 import { formatCount, shown, translate } from "@/lib/i18n";
 import { formatDollars } from "@/lib/number-format";
 import { privySendFailureMessage } from "@/lib/privy-sign-ui";
-import { fetchJupPrices, emptyJupPrices, type JupPrices } from "@/lib/jup-prices";
+import {
+  applyMintUiMultipliers,
+  fetchJupPrices,
+  emptyJupPrices,
+  type JupPrices,
+} from "@/lib/jup-prices";
 import { isMainnetCluster, configIssueMessage, mainnetConfigIssue } from "@/lib/cluster";
 import { fetchMainnetPrestocksBalances, rawAmountAt64 } from "@/lib/mainnet-balances";
 import { setBuyPreview } from "@/lib/buy-preview-store";
-import { runOwnerBuy } from "@/lib/owner-buy-flow";
-import { MINTS } from "@/lib/universe";
+import { readExclusions } from "@/lib/exclusions";
+import { guardMainnetBuy } from "@/lib/mainnet-buy-guard";
+import { previewOwnerBuy, signPreparedOwnerBuy, type PreparedOwnerBuy } from "@/lib/owner-buy-flow";
+import type { BuyPreviewLine, RunSnap } from "@/lib/owner-buy";
+import { readRiskAck, type RiskAckStore } from "@/lib/risk-ack";
+import { tokenAtaRentLamports } from "@/lib/rent-quote";
+import { MINTS, nameForMint } from "@/lib/universe";
 import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
 import { closeEmptyAtaInstructions } from "@/lib/close-empty-atas";
 import {
@@ -211,6 +222,7 @@ import {
   priceFeedPda,
   rawToDollars,
   runPricePda,
+  usdcMintHint,
   usdcMintOrNull,
   userConfigPda,
   vaultPda,
@@ -253,7 +265,21 @@ export type BuyPreviewLeg = {
 };
 
 function mintHint(): string {
-  return usdcMintOrNull()?.toBase58() ?? MOCK_USDC_MINT;
+  return usdcMintHint();
+}
+
+function riskAckStore(): RiskAckStore | null {
+  const store = browserStorage();
+  if (!store) return null;
+  return store as RiskAckStore;
+}
+
+async function displayedJupPrices(
+  readMint: (mint: string) => Promise<Uint8Array | null>,
+): Promise<JupPrices> {
+  const prices = await fetchJupPrices();
+  if (!isMainnetCluster()) return prices;
+  return applyMintUiMultipliers(prices, readMint);
 }
 
 function bnNum(v: BN | number | { toNumber?: () => number }): number {
@@ -453,6 +479,12 @@ function usePredcaImpl() {
   const [txPending, setTxPending] = useState(false);
   /** Closes the gap before withTx sets txPending. A second simulateBuy returns immediately. */
   const buyLockRef = useRef(false);
+  const pendingMainnetRef = useRef<{
+    prepared: PreparedOwnerBuy;
+    mode: "buy" | "retry";
+    ataExists: Record<string, boolean>;
+    ataRent: number;
+  } | null>(null);
   /** Run indices this card created. A collision on one of these is not retried. */
   const createdRunIndicesRef = useRef(new Set<number>());
   /** Signature broadcast, not yet confirmed or rejected. Keeps Deposit/Kup disabled. */
@@ -685,7 +717,14 @@ function usePredcaImpl() {
         return null;
       }
       const pricesPromise = loadJupPricesInBackground(
-        fetchJupPrices,
+        () => displayedJupPrices(async (mint) => {
+          try {
+            const info = await connection.getAccountInfo(new PublicKey(mint));
+            return info?.data ? Uint8Array.from(info.data) : null;
+          } catch {
+            return null;
+          }
+        }),
         still,
         setJupPrices,
         setPricesLoading,
@@ -1088,13 +1127,25 @@ function usePredcaImpl() {
       );
     setPricesLoading(true);
     try {
-      await refreshPricesOnly(fetchJupPrices, still, (value) => {
-        if (still()) setJupPrices(value);
-      });
+      await refreshPricesOnly(
+        () =>
+          displayedJupPrices(async (mint) => {
+            try {
+              const info = await connection.getAccountInfo(new PublicKey(mint));
+              return info?.data ? Uint8Array.from(info.data) : null;
+            } catch {
+              return null;
+            }
+          }),
+        still,
+        (value) => {
+          if (still()) setJupPrices(value);
+        },
+      );
     } finally {
       if (still()) setPricesLoading(false);
     }
-  }, [owner]);
+  }, [owner, connection]);
 
   useEffect(() => {
     if (!ownerKey) return;
@@ -1124,7 +1175,7 @@ function usePredcaImpl() {
     const card = entryFromCard(config);
     return mergeHistory(
       [
-        eventEntries,
+        foldBuyLegEntries(eventEntries),
         entriesFromChain(runs, runPriceByIndex),
         snapshotEntries,
         card ? [card] : [],
@@ -2166,8 +2217,11 @@ function usePredcaImpl() {
    * keeps simulate_buy_v2. Debits vault USDC only and mints floor(usdc/price)
    * of each mock PreStock to the owner ATAs.
    */
-  async function simulateBuy(tokenNames: string[]): Promise<string | null> {
-    if (isMainnetCluster()) return submitMainnetBuy(tokenNames);
+  async function simulateBuy(
+    tokenNames: string[],
+    mode: "buy" | "retry" = "buy",
+  ): Promise<string | null> {
+    if (isMainnetCluster()) return submitMainnetBuy(tokenNames, mode);
     if (!program || !owner || !mint) {
       reportError(
         !mint
@@ -2704,7 +2758,104 @@ function usePredcaImpl() {
     return last;
   }
 
-  async function submitMainnetBuy(tokenNames: string[]): Promise<string | null> {
+  function pricesByName(): Record<string, number | null> {
+    const out: Record<string, number | null> = {};
+    for (const [name, quote] of Object.entries(jupPrices.quotes)) {
+      out[name] = quote.usdPrice;
+    }
+    return out;
+  }
+
+  function runSnapOf(
+    card: {
+      hasRun: boolean;
+      runIndex: bigint;
+      runStatus: number;
+      runOrigin: number;
+      runOpenTs: bigint;
+      runMints: { toBase58(): string }[];
+      legsDone: number;
+      maxSlippageBps: number;
+    } | null | undefined,
+    weeklyBudget: bigint,
+  ): RunSnap | null {
+    if (!card) return null;
+    return {
+      hasRun: card.hasRun,
+      runIndex: card.runIndex,
+      runStatus: card.runStatus,
+      runOrigin: card.runOrigin,
+      runOpenTs: card.runOpenTs,
+      runMints: card.runMints.map((mint) => mint.toBase58()),
+      legsDone: card.legsDone,
+      weeklyBudget,
+      maxSlippageBps: card.maxSlippageBps,
+    };
+  }
+
+  function quoteMaps(mints: readonly string[]): {
+    multipliers: Record<string, number>;
+    usdPrices: Record<string, number | null>;
+  } {
+    const multipliers: Record<string, number> = {};
+    const usdPrices: Record<string, number | null> = {};
+    for (const mint of mints) {
+      const name = nameForMint(mint) ?? "";
+      multipliers[mint] = jupPrices.quotes[name]?.uiMultiplier ?? 1;
+      usdPrices[mint] = jupPrices.quotes[name]?.usdPrice ?? null;
+    }
+    return { multipliers, usdPrices };
+  }
+
+  function ownerBuyDeps(
+    lang: "pl" | "en",
+    snap: RunSnap | null,
+    mints: readonly string[],
+    ataExists: Record<string, boolean>,
+    ataRent: number,
+  ) {
+    const maps = quoteMaps(mints);
+    const [configPda] = PublicKey.findProgramAddressSync([Buffer.from("config")], programId());
+    return {
+      owner: owner!,
+      config: configPda,
+      userConfig: userConfigPda(owner!)[0],
+      vault: vaultPda(owner!)[0],
+      programId: programId(),
+      card: snap,
+      requestedMints: mints,
+      locale: lang,
+      multipliers: maps.multipliers,
+      usdPrices: maps.usdPrices,
+      ataExists,
+      ataRentLamports: ataRent,
+      blockhash: async () => (await connection.getLatestBlockhash("confirmed")).blockhash,
+      simulate: async (tx: VersionedTransaction, simConfig: { sigVerify: false; replaceRecentBlockhash: true }) => {
+        const sim = await connection.simulateTransaction(tx, simConfig);
+        return {
+          err: sim.value.err,
+          units: sim.value.unitsConsumed ?? null,
+          logs: sim.value.logs ?? [],
+        };
+      },
+      signAll: (txs: VersionedTransaction[]) => signOwnerTxs(txs),
+      send: (raw: Uint8Array) => connection.sendRawTransaction(raw, { skipPreflight: false }),
+      confirm: async (signature: string) => {
+        await confirmSignatureByPolling(async (sig) => {
+          const status = await connection.getSignatureStatuses([sig]);
+          const row = status.value[0];
+          return [{ err: row?.err ?? null, confirmationStatus: row?.confirmationStatus ?? null }];
+        }, signature);
+        return { err: null };
+      },
+      onPreview: (lines: BuyPreviewLine[]) => setBuyPreview({ lines, at: Date.now() }),
+    };
+  }
+
+  async function submitMainnetBuy(
+    tokenNames: string[],
+    mode: "buy" | "retry" = "buy",
+  ): Promise<string | null> {
     const lang = getLocaleSnapshot() === "en" ? "en" : "pl";
     const issue = mainnetConfigIssue();
     if (issue) {
@@ -2715,73 +2866,123 @@ function usePredcaImpl() {
       reportError(shown("tx.err.connectWallet"));
       return null;
     }
-    const mints = tokenNames.slice(0, 3).map((name) => MINTS[name]).filter((mint): mint is string => Boolean(mint));
-    if (mints.length !== 3) {
-      reportError(shown("tx.err.needThreeMints"));
+    const fresh = await fetchUserConfig(program, owner);
+    const weekly = BigInt(fresh?.weeklyBudgetUsdc.toString() ?? "0");
+    const snap = runSnapOf(fresh?.mainnet, weekly);
+    const gate = guardMainnetBuy({
+      riskAck: readRiskAck(riskAckStore(), owner.toBase58()),
+      priceSource: jupPrices.source,
+      pricesByName: pricesByName(),
+      excludeFlags: fresh?.excludeFlags ?? 0,
+      prefNames: readExclusions(),
+      requestedNames: tokenNames,
+      mode,
+      card: snap,
+      nowSec: Math.floor(Date.now() / 1000),
+      locale: lang,
+    });
+    if (!gate.ok) {
+      pendingMainnetRef.current = null;
+      setBuyPreview(null);
+      reportError(gate.message);
+      return null;
+    }
+    const infos = await connection.getMultipleAccountsInfo(
+      gate.mints.map((mint) => ataFor(owner, mint)),
+    );
+    const ataExists: Record<string, boolean> = {};
+    gate.mints.forEach((mint, index) => {
+      ataExists[mint] = Boolean(infos[index]);
+    });
+    const missingAta = gate.mints.some((mint) => !ataExists[mint]);
+    let ataRent = 0;
+    if (missingAta) {
+      try {
+        ataRent = await tokenAtaRentLamports(connection);
+      } catch {
+        reportError(
+          lang === "en"
+            ? "The token account deposit could not be read."
+            : "Nie udało się odczytać kaucji konta tokena.",
+        );
+        return null;
+      }
+    }
+    const result = await previewOwnerBuy(
+      ownerBuyDeps(lang, snap, gate.mints, ataExists, ataRent),
+    );
+    if (!result.prepared || result.prepared.legs.length === 0) {
+      pendingMainnetRef.current = null;
+      setBuyPreview(null);
+      reportError(result.message);
+      return null;
+    }
+    pendingMainnetRef.current = {
+      prepared: result.prepared,
+      mode,
+      ataExists,
+      ataRent,
+    };
+    reportError(result.message);
+    return null;
+  }
+
+  async function signMainnetBuy(): Promise<string | null> {
+    const lang = getLocaleSnapshot() === "en" ? "en" : "pl";
+    const pending = pendingMainnetRef.current;
+    if (!pending || !owner || !program) {
+      reportError(shown("tx.err.connectWallet"));
+      return null;
+    }
+    const issue = mainnetConfigIssue();
+    if (issue) {
+      reportError(configIssueMessage(issue, lang));
       return null;
     }
     const fresh = await fetchUserConfig(program, owner);
-    const card = fresh?.mainnet;
-    const snap = {
-      hasRun: card?.hasRun ?? false,
-      runIndex: card?.runIndex ?? BigInt(0),
-      runStatus: card?.runStatus ?? 0,
-      runOrigin: card?.runOrigin ?? 0,
-      runOpenTs: card?.runOpenTs ?? BigInt(0),
-      runMints: card ? card.runMints.map((mint) => mint.toBase58()) : mints,
-      legsDone: card?.legsDone ?? 0,
-      weeklyBudget: BigInt(fresh?.weeklyBudgetUsdc.toString() ?? "0"),
-      maxSlippageBps: card?.maxSlippageBps ?? 0,
-    };
-    const [configPda] = PublicKey.findProgramAddressSync([Buffer.from("config")], programId());
-    const infos = await connection.getMultipleAccountsInfo(mints.map((mint) => ataFor(owner, mint)));
-    const ataExists: Record<string, boolean> = {};
-    const multipliers: Record<string, number> = {};
-    const usdPrices: Record<string, number | null> = {};
-    mints.forEach((mint, index) => {
-      ataExists[mint] = Boolean(infos[index]);
-      const name = tokenNames.find((item) => MINTS[item] === mint) ?? "";
-      multipliers[mint] = jupPrices.quotes[name]?.uiMultiplier ?? 1;
-      usdPrices[mint] = jupPrices.quotes[name]?.usdPrice ?? null;
-    });
-    const result = await runOwnerBuy({
-      owner,
-      config: configPda,
-      userConfig: userConfigPda(owner)[0],
-      vault: vaultPda(owner)[0],
-      programId: programId(),
-      card: fresh ? snap : null,
-      requestedMints: mints,
+    const weekly = BigInt(fresh?.weeklyBudgetUsdc.toString() ?? "0");
+    const snap = runSnapOf(fresh?.mainnet, weekly);
+    const gate = guardMainnetBuy({
+      riskAck: readRiskAck(riskAckStore(), owner.toBase58()),
+      priceSource: jupPrices.source,
+      pricesByName: pricesByName(),
+      excludeFlags: fresh?.excludeFlags ?? 0,
+      prefNames: readExclusions(),
+      requestedNames: pending.prepared.mints.map((mint) => nameForMint(mint) ?? mint),
+      mode: pending.mode,
+      card: snap,
+      nowSec: Math.floor(Date.now() / 1000),
       locale: lang,
-      multipliers,
-      usdPrices,
-      ataExists,
-      blockhash: async () => (await connection.getLatestBlockhash("confirmed")).blockhash,
-      simulate: async (tx, simConfig) => {
-        const sim = await connection.simulateTransaction(tx, simConfig);
-        return {
-          err: sim.value.err,
-          units: sim.value.unitsConsumed ?? null,
-          logs: sim.value.logs ?? [],
-        };
-      },
-      signAll: (txs) => signOwnerTxs(txs),
-      send: (raw) => connection.sendRawTransaction(raw, { skipPreflight: false }),
-      confirm: async (signature) => {
-        await confirmSignatureByPolling(async (sig) => {
-          const status = await connection.getSignatureStatuses([sig]);
-          const row = status.value[0];
-          return [{ err: row?.err ?? null, confirmationStatus: row?.confirmationStatus ?? null }];
-        }, signature);
-        return { err: null };
-      },
-      onPreview: (lines) => setBuyPreview({ lines, at: Date.now() }),
     });
+    if (!gate.ok) {
+      reportError(gate.message);
+      return null;
+    }
+    const result = await signPreparedOwnerBuy(
+      ownerBuyDeps(lang, snap, gate.mints, pending.ataExists, pending.ataRent),
+      pending.prepared,
+    );
+    if (result.signatures.length > 0) pendingMainnetRef.current = null;
     if (!result.ok) {
       reportError(result.message);
       return null;
     }
-    return result.signatures[0] ?? null;
+    const bought = result.outcomes.filter((row) => row.ok && row.signature);
+    const signature = bought.at(-1)?.signature ?? null;
+    if (!signature) {
+      reportError(result.message);
+      return null;
+    }
+    reportError(null);
+    const usdc = Number(pending.prepared.usdcRaw) / 1e6;
+    setOkMsg(
+      shown("msg.purchaseOk", {
+        sig: signature.slice(0, 8),
+        amount: usdc.toFixed(2),
+        tokens: gate.names.join(" · "),
+      }),
+    );
+    return signature;
   }
 
   async function activateTokens(names: string[]): Promise<string | null> {
@@ -2882,6 +3083,7 @@ function usePredcaImpl() {
     withdrawUsdc,
     setWeeklyBudget,
     simulateBuy,
+    signMainnetBuy,
     previewBuy,
     accountUpdating,
     accountMode: accountModeState,

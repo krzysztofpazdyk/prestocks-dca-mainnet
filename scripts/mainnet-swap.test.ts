@@ -41,7 +41,7 @@ import {
   txPacketBytes,
   type RunSnap,
 } from "../lib/owner-buy";
-import { runOwnerBuy } from "../lib/owner-buy-flow";
+import { previewOwnerBuy, signPreparedOwnerBuy } from "../lib/owner-buy-flow";
 import { privyRpcEndpoints, privySolanaChain } from "../lib/privy-chain";
 import { onboardingRent, SPL_ATA_SPACE, TOKEN_2022_ATA_SPACE, USER_CONFIG_SPACE, VAULT_USDC_SPACE } from "../lib/rent-quote";
 import { readRiskAck, riskAckKey, writeRiskAck } from "../lib/risk-ack";
@@ -364,14 +364,13 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
   const programId = new PublicKey("4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF");
   const mints = [ANTH, OPENAI, SPACEX];
   const urls: string[] = [];
-  let clock = 1_000_000;
+  const clock = 1_000_000;
   const fetchImpl = (async (input: RequestInfo | URL) => {
     const url = String(input);
     urls.push(url);
     assert.equal(url.includes("/swap/v2/execute"), false);
     assert.equal(url.includes("/order"), false);
     assert.equal(/keeper/i.test(url), false);
-    if (urls.length === 3) clock += 31_000;
     const mint = new URL(url).searchParams.get("outputMint") ?? ANTH;
     return jsonResponse(buildBody({
       source: Keypair.generate().publicKey,
@@ -384,7 +383,7 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
 
   let signed = 0;
   const sims: { sigVerify: boolean; replaceRecentBlockhash: boolean }[] = [];
-  const result = await runOwnerBuy({
+  const result = await previewOwnerBuy({
     owner,
     config,
     userConfig,
@@ -409,14 +408,42 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
     ataExists: { [ANTH]: true, [OPENAI]: true, [SPACEX]: true },
   });
   assert.equal(result.ok, true);
-  assert.equal(urls.length, 6);
+  assert.equal(urls.length, 3);
+  assert.equal(signed, 0);
+  assert.equal(result.signatures.length, 0);
+  const bought = await signPreparedOwnerBuy({
+    owner,
+    config,
+    userConfig,
+    vault,
+    programId,
+    card: snap({ hasRun: false, runIndex: BigInt(0), legsDone: 0, runOpenTs: BigInt(0) }),
+    requestedMints: mints,
+    now: () => clock,
+    sleep: async () => {},
+    fetchImpl,
+    blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
+    simulate: async (_tx, cfg) => {
+      sims.push(cfg);
+      return { err: null, units: 1000, logs: [] };
+    },
+    signAll: async (txs) => {
+      signed = txs.length;
+      return txs;
+    },
+    send: async () => "sig",
+    confirm: async () => ({ err: null }),
+    ataExists: { [ANTH]: true, [OPENAI]: true, [SPACEX]: true },
+  }, result.prepared!);
+  assert.equal(bought.ok, true);
+  assert.equal(urls.length, 3);
   assert.equal(urls.every((url) => url.startsWith("https://api.jup.ag/swap/v2/build?")), true);
   assert.equal(signed, 3);
   assert.equal(sims.every((row) => row.sigVerify === false && row.replaceRecentBlockhash === true), true);
-  assert.equal(result.outcomes.filter((row) => row.ok).length, 3);
+  assert.equal(bought.outcomes.filter((row) => row.ok).length, 3);
 
   const retryUrls: string[] = [];
-  const slipped = await runOwnerBuy({
+  const slipped = await previewOwnerBuy({
     owner,
     config,
     userConfig,
@@ -454,7 +481,7 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
   assert.equal(slipped.ok, false);
   assert.match(slipped.message ?? "", /Cena zmieniła się/);
   const again: string[] = [];
-  await runOwnerBuy({
+  await previewOwnerBuy({
     owner,
     config,
     userConfig,
@@ -484,7 +511,7 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
   assert.equal(again.length, 1);
   assert.equal(again[0].includes(OPENAI), true);
 
-  const blocked = await runOwnerBuy({
+  const blocked = await previewOwnerBuy({
     owner,
     config,
     userConfig,
@@ -511,7 +538,7 @@ test("Jupiter 429 blocks the buy and does not keep an old quote", async () => {
   const owner = Keypair.generate().publicKey;
   let calls = 0;
   let signed = false;
-  const result = await runOwnerBuy({
+  const result = await previewOwnerBuy({
     owner,
     config: owner,
     userConfig: owner,
@@ -643,7 +670,7 @@ test("build url is only /swap/v2/build", () => {
 test("a route over 1232 bytes is rebuilt with a smaller maxBytes", async () => {
   const owner = Keypair.generate().publicKey;
   const urls: string[] = [];
-  const result = await runOwnerBuy({
+  const result = await previewOwnerBuy({
     owner,
     config: owner,
     userConfig: owner,

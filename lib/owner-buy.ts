@@ -221,8 +221,35 @@ export function mapBuyError(err: unknown, locale: "pl" | "en" = "pl"): string {
   if (/JupiterUnavailable|Cena niedostępna|Price unavailable/.test(text)) {
     return locale === "en" ? PRICE_UNAVAILABLE_EN : PRICE_UNAVAILABLE_PL;
   }
+  if (code != null && EXTRA_BUY_ERRORS[code]) {
+    const row = EXTRA_BUY_ERRORS[code];
+    return locale === "en" ? row.en : row.pl;
+  }
   return locale === "en" ? "The purchase failed." : "Zakup nie powiódł się.";
 }
+
+const EXTRA_BUY_ERRORS: Record<number, { pl: string; en: string }> = {
+  6016: {
+    pl: "Spadek USDC w vaultcie nie zgadza się z kwotą nogi.",
+    en: "The vault USDC decrease does not match the leg amount.",
+  },
+  6019: {
+    pl: "Numer nogi musi być 0, 1 albo 2.",
+    en: "The leg index must be 0, 1, or 2.",
+  },
+  6021: {
+    pl: "Najpierw wstrzymaj zakupy, potem zamknij konfigurację.",
+    en: "Pause purchases before closing the configuration.",
+  },
+  6022: {
+    pl: "Ten token nie jest na liście PreStocks.",
+    en: "This token is not on the PreStocks list.",
+  },
+  6023: {
+    pl: "Otwarty zakup jest starszy niż 24 godziny.",
+    en: "The open purchase is older than 24 hours.",
+  },
+};
 
 function errorText(err: unknown): string {
   if (err instanceof Error) return `${err.message}\n${JSON.stringify(err)}`;

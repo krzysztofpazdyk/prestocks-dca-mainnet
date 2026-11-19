@@ -30,6 +30,11 @@ export async function onboardingRent(connection: RentConnection): Promise<Onboar
   return { userConfigLamports, vaultLamports, tokenAtaLamports, usdcAtaLamports };
 }
 
+/** Token-2022 ATA rent. The lamports come from RPC, not from a fixed number. */
+export function tokenAtaRentLamports(connection: RentConnection): Promise<number> {
+  return connection.getMinimumBalanceForRentExemption(TOKEN_2022_ATA_SPACE);
+}
+
 export function lamportsToSol(lamports: number): number {
   return lamports / 1_000_000_000;
 }
