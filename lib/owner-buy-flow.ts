@@ -1,8 +1,9 @@
 /**
  * Build and preview one manual run, then sign it in a second step.
  * Preview never calls the wallet. Sign refreshes a quote older than 30s
- * with a new /swap/v2/build and a new blockhash before signAll.
+ * with a new Metis V1 quote and swap-instructions call, plus a new blockhash.
  * Send goes to the configured RPC, never to Jupiter execute.
+ * Jupiter setup instructions are never added to the transaction.
  */
 
 import {
@@ -16,18 +17,25 @@ import {
 } from "@solana/web3.js";
 import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
 import { PRICE_UNAVAILABLE_EN, PRICE_UNAVAILABLE_PL } from "@/lib/disclosures";
+import { translate } from "@/lib/i18n";
 import {
   DEFAULT_CU_PRICE,
+  JUP_IX_URL,
   LEG_GAP_MS,
-  MAX_BYTES_STEPS,
+  MAX_ACCOUNT_STEPS,
   PACKET_LIMIT,
   QUOTE_MAX_AGE_MS,
   assembleOwnerBuy,
   buyPreviewLine,
-  jupBuildUrl,
+  jupQuoteUrl,
+  jupSwapIxBody,
   mapBuyError,
+  mergeQuoteAndSwap,
   parseJupBuild,
   planManualBuy,
+  quoteHasNoRoute,
+  routePlanIsDirect,
+  skippedBuyPreview,
   txPacketBytes,
   type BuyPlan,
   type BuyPreviewLine,
@@ -99,6 +107,8 @@ export type OwnerBuyDeps = {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   fetchImpl?: typeof fetch;
+  /** Read lookup-table contents when Jupiter did not inline them. No transaction. */
+  loadLookupTables?: (addresses: string[]) => Promise<Record<string, string[]>>;
   blockhash?: () => Promise<string>;
   simulate?: (
     tx: VersionedTransaction,
@@ -125,25 +135,67 @@ function isUnavailable(err: unknown): boolean {
   return err instanceof OwnerBuyError && err.code === "JupiterUnavailable";
 }
 
-async function readBuild(
-  url: string,
-  fetchImpl: typeof fetch,
-  expect: { outputMint: string; amount: bigint },
+function noDirect(locale: "pl" | "en"): OwnerBuyError {
+  return new OwnerBuyError("no_direct_route", translate(locale, "mainnet.noDirectRoute"));
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
+  }
+}
+
+/**
+ * Quote, then swap-instructions. A hop that is not USDC → the target mint
+ * is refused before any instruction is built. setupInstructions stay in the
+ * JSON and are not returned.
+ */
+async function readDirectBuild(
+  args: {
+    url: string;
+    fetchImpl: typeof fetch;
+    expect: { outputMint: string; amount: bigint };
+    userPublicKey: string;
+    destinationTokenAccount: string;
+    locale: "pl" | "en";
+    onIxUrl: (url: string) => void;
+  },
 ): Promise<JupBuild> {
   let response: Response;
   try {
-    response = await fetchImpl(url, { method: "GET" });
+    response = await args.fetchImpl(args.url, { method: "GET" });
   } catch {
     throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
   }
-  if (!response.ok) throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
-  let json: unknown;
+  const quote = await readJson(response);
+  const plan = quote && typeof quote === "object" ? (quote as { routePlan?: unknown }).routePlan : undefined;
+  if (!response.ok) {
+    if (quoteHasNoRoute(quote)) throw noDirect(args.locale);
+    throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
+  }
+  if (!routePlanIsDirect(plan, args.expect.outputMint)) throw noDirect(args.locale);
+  args.onIxUrl(JUP_IX_URL);
+  let ixResponse: Response;
   try {
-    json = await response.json();
+    ixResponse = await args.fetchImpl(JUP_IX_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(
+        jupSwapIxBody({
+          quoteResponse: quote,
+          userPublicKey: args.userPublicKey,
+          destinationTokenAccount: args.destinationTokenAccount,
+        }),
+      ),
+    });
   } catch {
     throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
   }
-  return parseJupBuild(json, expect);
+  if (!ixResponse.ok) throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
+  const ix = await readJson(ixResponse);
+  return parseJupBuild(mergeQuoteAndSwap(quote, ix), args.expect);
 }
 
 export function ataOnlyTx(owner: PublicKey, mint: string, blockhash: string): VersionedTransaction {
@@ -220,6 +272,7 @@ export async function previewOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResul
   const loadLeg = makeLoader(deps, plan, fetches, locale, now);
   const prepared: PreparedLeg[] = [];
   const outcomes: LegOutcome[] = [];
+  const skipped: BuyPreviewLine[] = [];
   const legGapMs = deps.legGapMs ?? LEG_GAP_MS;
 
   for (let i = 0; i < plan.legs.length; i++) {
@@ -230,30 +283,35 @@ export async function previewOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResul
       prepared.push(await loadLeg(leg, mint));
     } catch (err) {
       if (isUnavailable(err)) return empty(unavailable(locale));
+      const message = failureMessage(err, locale);
       outcomes.push({
         leg,
         mint,
         ok: false,
         signature: null,
-        message: failureMessage(err, locale),
+        message,
       });
+      if (err instanceof OwnerBuyError && err.code === "no_direct_route") {
+        skipped.push(skippedBuyPreview(mint, leg, message));
+      }
     }
   }
 
+  const lines = orderedPreview(prepared, skipped);
   if (prepared.length === 0) {
+    if (lines.length > 0) deps.onPreview?.(lines);
     return {
       ok: false,
       blocked: false,
       message: outcomes[0]?.message ?? unavailable(locale),
       outcomes,
       signatures: [],
-      preview: [],
+      preview: lines,
       fetches,
       prepared: null,
     };
   }
 
-  const lines = prepared.map((row) => row.preview);
   deps.onPreview?.(lines);
   return {
     ok: outcomes.length === 0,
@@ -429,6 +487,21 @@ async function signTxs(txs: VersionedTransaction[], deps: OwnerBuyDeps): Promise
   return signSequential(txs, deps.signOne!);
 }
 
+function orderedPreview(prepared: PreparedLeg[], skipped: BuyPreviewLine[]): BuyPreviewLine[] {
+  return [...prepared.map((row) => row.preview), ...skipped].sort((a, b) => a.leg - b.leg);
+}
+
+async function withLookupTables(build: JupBuild, deps: OwnerBuyDeps): Promise<JupBuild> {
+  if (Object.keys(build.lookupTables).length > 0 || build.lookupTableAddresses.length === 0) return build;
+  if (!deps.loadLookupTables) return build;
+  try {
+    const loaded = await deps.loadLookupTables(build.lookupTableAddresses);
+    return { ...build, lookupTables: { ...build.lookupTables, ...loaded } };
+  } catch {
+    throw new OwnerBuyError("rpc", translate("pl", "tx.err.rpcDown", { detail: "" }));
+  }
+}
+
 function makeLoader(
   deps: OwnerBuyDeps,
   plan: OpenPlan,
@@ -437,6 +510,17 @@ function makeLoader(
   now: () => number,
 ) {
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const pace = deps.fetchImpl == null;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  let lastCall = 0;
+  async function callJup(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    if (pace) {
+      const wait = lastCall + (deps.legGapMs ?? LEG_GAP_MS) - now();
+      if (wait > 0) await sleep(wait);
+      lastCall = now();
+    }
+    return fetchImpl(input, init);
+  }
   const blockhash = deps.blockhash!;
   const simulate = deps.simulate!;
   return async function loadLeg(
@@ -449,17 +533,24 @@ function makeLoader(
     const missingAta = opts?.forceAtaExists ? false : deps.ataExists?.[mint] === false;
     const taker = deps.userConfig.toBase58();
     let chosen: ChosenLeg | null = null;
-    for (const maxBytes of MAX_BYTES_STEPS) {
-      const url = jupBuildUrl({
+    for (const maxAccounts of MAX_ACCOUNT_STEPS) {
+      const url = jupQuoteUrl({
         outputMint: mint,
         amount: plan.usdcRaw,
-        taker,
-        destinationTokenAccount: destination,
         slippageBps: plan.slippageBps,
-        maxBytes,
+        maxAccounts,
       });
       fetches.push(url);
-      const build = await readBuild(url, fetchImpl, { outputMint: mint, amount: plan.usdcRaw });
+      const quoted = await readDirectBuild({
+        url,
+        fetchImpl: callJup,
+        expect: { outputMint: mint, amount: plan.usdcRaw },
+        userPublicKey: taker,
+        destinationTokenAccount: destination,
+        locale,
+        onIxUrl: (ixUrl) => fetches.push(ixUrl),
+      });
+      const build = await withLookupTables(quoted, deps);
       const hash = await blockhash();
       const base = {
         owner: deps.owner,
@@ -520,8 +611,13 @@ function makeLoader(
     if (!chosen.ataFirst) {
       const sim = await simulate(tx, SIM);
       if (sim.err) {
-        const text = [...(sim.logs ?? []), typeof sim.err === "string" ? sim.err : JSON.stringify(sim.err)].join("\n");
-        throw Object.assign(new Error(text), { logs: sim.logs, err: sim.err });
+        const logs = sim.logs ?? [];
+        const text = [...logs, typeof sim.err === "string" ? sim.err : JSON.stringify(sim.err)].join("\n");
+        throw Object.assign(new Error(text), {
+          logs,
+          err: sim.err,
+          programId: deps.programId.toBase58(),
+        });
       }
       const units = Math.max(1_000, Math.ceil((sim.units ?? PLACEHOLDER_CU) * 1.2));
       tx = assembleOwnerBuy({

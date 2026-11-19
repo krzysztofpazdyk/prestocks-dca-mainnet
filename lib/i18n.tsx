@@ -550,6 +550,38 @@ const pl: Dict = {
   "mainnet.networkFee": "Opłata sieciowa",
   "mainnet.ataRent": "Kaucja konta tokena",
   "mainnet.feeIncluded": "zawiera 1% opłaty transferowej PreStocks",
+  "mainnet.noDirectRoute":
+    "Brak bezpośredniej trasy Jupitera dla tego tokena — zakup pominięty, spróbuj później.",
+  "mainnet.jupiterSlippage":
+    "Cena zmieniła się podczas zakupu i przekroczyła dozwolony poślizg (0,5%). Nic nie zostało kupione — spróbuj ponownie.",
+  "mainnet.jupiterRoute":
+    "Trasa Jupitera nie powiodła się (giełda zgłosiła błąd). Nic nie zostało kupione — spróbuj ponownie za chwilę.",
+  "mainnet.purchaseUnknown": "Zakup nie powiódł się. Sprawdź historię i spróbuj ponownie.",
+  "mainnet.buy.6000": "Brak uprawnień do tego zakupu.",
+  "mainnet.buy.6001": "Kwota zakupu musi być większa od zera. Nic nie zostało kupione.",
+  "mainnet.buy.6002": "Za mało USDC w vaultcie.",
+  "mainnet.buy.6003": "Budżet tygodniowy jest nieprawidłowy.",
+  "mainnet.buy.6004": "Tokeny w tym zakupie nie mogą się powtarzać.",
+  "mainnet.buy.6005": "Za wcześnie na kolejny zakup. Odczekaj 7 dni.",
+  "mainnet.buy.6006": "Obliczenie zakupu się nie powiodło. Spróbuj ponownie.",
+  "mainnet.buy.6007": "Opłata przekracza ustalony limit.",
+  "mainnet.buy.6008": "Portfel opłaty jest nieprawidłowy.",
+  "mainnet.buy.6009": "Mint nie zgadza się z oczekiwanym USDC.",
+  "mainnet.buy.6010": "W vaultcie zostały tokeny. Odśwież i spróbuj ponownie.",
+  "mainnet.buy.6011": "Numer zakupu nie zgadza się z kartą.",
+  "mainnet.buy.6012": "Zakupy są chwilowo wstrzymane",
+  "mainnet.buy.6013": "Trasa swapu została odrzucona.",
+  "mainnet.buy.6014":
+    "Minimalna liczba tokenów jest poniżej limitu poślizgu. Nic nie zostało kupione — spróbuj ponownie.",
+  "mainnet.buy.6015": "Cena zmieniła się bardziej niż dopuszczalne — spróbuj ponownie",
+  "mainnet.buy.6016": "Spadek USDC w vaultcie nie zgadza się z kwotą nogi.",
+  "mainnet.buy.6017": "Trwa zakup automatyczny. Spróbuj później.",
+  "mainnet.buy.6018": "Ta noga jest już kupiona.",
+  "mainnet.buy.6019": "Numer nogi musi być 0, 1 albo 2.",
+  "mainnet.buy.6020": "Trwa zakup automatyczny. Spróbuj później.",
+  "mainnet.buy.6021": "Najpierw wstrzymaj zakupy, potem zamknij konfigurację.",
+  "mainnet.buy.6022": "Ten token nie jest na liście PreStocks.",
+  "mainnet.buy.6023": "Otwarty zakup jest starszy niż 24 godziny.",
 };
 
 const en: Dict = {
@@ -1071,6 +1103,38 @@ const en: Dict = {
   "mainnet.networkFee": "Network fee",
   "mainnet.ataRent": "Token account deposit",
   "mainnet.feeIncluded": "includes the 1% PreStocks transfer fee",
+  "mainnet.noDirectRoute":
+    "Jupiter has no direct route for this token — the purchase was skipped, try again later.",
+  "mainnet.jupiterSlippage":
+    "The price moved during the purchase and exceeded the allowed slippage (0.5%). Nothing was bought — try again.",
+  "mainnet.jupiterRoute":
+    "The Jupiter route failed (the exchange reported an error). Nothing was bought — try again in a moment.",
+  "mainnet.purchaseUnknown": "The purchase failed. Check the history and try again.",
+  "mainnet.buy.6000": "You do not have permission for this purchase.",
+  "mainnet.buy.6001": "The purchase amount must be greater than zero. Nothing was bought.",
+  "mainnet.buy.6002": "Not enough USDC in the vault.",
+  "mainnet.buy.6003": "The weekly budget is invalid.",
+  "mainnet.buy.6004": "The tokens in this purchase must be different.",
+  "mainnet.buy.6005": "Too soon for another purchase. Wait 7 days.",
+  "mainnet.buy.6006": "The purchase math failed. Try again.",
+  "mainnet.buy.6007": "The fee is above the limit.",
+  "mainnet.buy.6008": "The fee wallet is invalid.",
+  "mainnet.buy.6009": "The mint does not match the expected USDC.",
+  "mainnet.buy.6010": "The vault still holds tokens. Refresh and try again.",
+  "mainnet.buy.6011": "The purchase number does not match the card.",
+  "mainnet.buy.6012": "Purchases are paused for now",
+  "mainnet.buy.6013": "The swap route was rejected.",
+  "mainnet.buy.6014":
+    "The minimum token amount is below the slippage limit. Nothing was bought — try again.",
+  "mainnet.buy.6015": "The price moved more than allowed — try again",
+  "mainnet.buy.6016": "The vault USDC decrease does not match the leg amount.",
+  "mainnet.buy.6017": "An automatic purchase is in progress. Try again later.",
+  "mainnet.buy.6018": "This leg is already bought.",
+  "mainnet.buy.6019": "The leg index must be 0, 1, or 2.",
+  "mainnet.buy.6020": "An automatic purchase is in progress. Try again later.",
+  "mainnet.buy.6021": "Pause purchases before closing the configuration.",
+  "mainnet.buy.6022": "This token is not on the PreStocks list.",
+  "mainnet.buy.6023": "The open purchase is older than 24 hours.",
 };
 
 const dictionaries: Record<Locale, Dict> = { pl, en };

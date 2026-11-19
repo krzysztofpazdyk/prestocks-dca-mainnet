@@ -62,6 +62,7 @@ function buildBody(outputMint: string, count = 12): unknown {
     inAmount: "1000000",
     outAmount: "10000000000",
     otherAmountThreshold: "9900000000",
+    routePlan: [{ swapInfo: { inputMint: USDC_MAINNET_MINT, outputMint }, percent: 100 }],
     swapInstruction: {
       programId: JUPITER_V6,
       accounts: accounts(count),
@@ -69,6 +70,15 @@ function buildBody(outputMint: string, count = 12): unknown {
     },
     addressesByLookupTableAddress: {},
   };
+}
+
+function mintFromJupCall(input: RequestInfo | URL, init?: RequestInit, fallback = ""): string {
+  const url = String(input);
+  if (url.includes("/swap/v1/swap-instructions")) {
+    const sent = JSON.parse(String(init?.body ?? "{}")) as { quoteResponse?: { outputMint?: string } };
+    return sent.quoteResponse?.outputMint || fallback;
+  }
+  return new URL(url).searchParams.get("outputMint") || fallback;
 }
 
 function snap(over: Partial<RunSnap> = {}): RunSnap {
@@ -91,7 +101,7 @@ function prices(names: readonly string[], value: number | null = 2): Record<stri
 }
 
 test("mainnet USDC is the canonical mint and devnet keeps the mock hint", () => {
-  assert.equal(APP_VERSION, "6.0.0");
+  assert.equal(APP_VERSION, "6.0.1");
   const mainnet = {
     NEXT_PUBLIC_CLUSTER: "mainnet",
     NEXT_PUBLIC_USDC_MINT: MOCK_USDC_MINT,
@@ -202,10 +212,9 @@ test("retry uses the open run mints and only the free leg", async () => {
     requestedMints: gate.mints,
     now: () => 2_000_000,
     sleep: async () => {},
-    fetchImpl: (async (input: RequestInfo | URL) => {
+    fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
       urls.push(String(input));
-      const mint = new URL(String(input)).searchParams.get("outputMint") ?? OPENAI;
-      return jsonResponse(buildBody(mint));
+      return jsonResponse(buildBody(mintFromJupCall(input, init, OPENAI)));
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async () => ({ err: null, units: 100, logs: [] }),
@@ -218,8 +227,9 @@ test("retry uses the open run mints and only the free leg", async () => {
   assert.equal(preview.ok, true);
   assert.equal(preview.signatures.length, 0);
   assert.equal(signed, 0);
-  assert.equal(urls.length, 1);
+  assert.equal(urls.length, 2);
   assert.equal(urls[0].includes(OPENAI), true);
+  assert.equal(urls[0].includes("onlyDirectRoutes=true"), true);
   assert.equal(urls[0].includes(ANTH), false);
   assert.equal(urls[0].includes("/swap/v2/execute"), false);
 });
@@ -243,9 +253,8 @@ test("a missing ATA shows rent from the RPC helper and an existing ATA shows zer
     requestedMints: [ANTH, OPENAI, SPACEX],
     now: () => 5_000,
     sleep: async () => {},
-    fetchImpl: (async (input: RequestInfo | URL) => {
-      const mint = new URL(String(input)).searchParams.get("outputMint") ?? ANTH;
-      return jsonResponse(buildBody(mint, 8));
+    fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      return jsonResponse(buildBody(mintFromJupCall(input, init, ANTH), 8));
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async () => ({ err: null, units: 80, logs: [] }),
@@ -282,10 +291,9 @@ test("preview does not sign, a fresh quote is reused, and a 31s quote is rebuilt
     requestedMints: [ANTH, OPENAI, SPACEX],
     now: () => clock,
     sleep: async () => {},
-    fetchImpl: (async (input: RequestInfo | URL) => {
+    fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
       urls.push(String(input));
-      const mint = new URL(String(input)).searchParams.get("outputMint") ?? ANTH;
-      return jsonResponse(buildBody(mint));
+      return jsonResponse(buildBody(mintFromJupCall(input, init, ANTH)));
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async () => ({ err: null, units: 100, logs: [] }),
@@ -300,11 +308,11 @@ test("preview does not sign, a fresh quote is reused, and a 31s quote is rebuilt
   const preview = await previewOwnerBuy(deps);
   assert.equal(preview.signatures.length, 0);
   assert.equal(signed, 0);
-  assert.equal(urls.length, 3);
+  assert.equal(urls.length, 6);
   clock = 1_000 + 29_000;
   const fresh = await signPreparedOwnerBuy(deps, preview.prepared!);
   assert.equal(fresh.ok, true);
-  assert.equal(urls.length, 3);
+  assert.equal(urls.length, 6);
   assert.equal(fresh.signatures.length, 3);
   assert.equal(signed, 3);
 
@@ -315,7 +323,7 @@ test("preview does not sign, a fresh quote is reused, and a 31s quote is rebuilt
   clock = 5_000 + 31_000;
   const rebuilt = await signPreparedOwnerBuy(deps, again.prepared!);
   assert.equal(rebuilt.ok, true);
-  assert.equal(urls.length, 6);
+  assert.equal(urls.length, 12);
   assert.equal(rebuilt.signatures[0], "sig-buy");
   assert.equal(signed, 3);
 });
@@ -334,10 +342,11 @@ test("a buy that does not fit with the ATA confirms the ATA before the leg", asy
     requestedMints: [KALSHI, OPENAI, SPACEX],
     now: () => 8_000,
     sleep: async () => {},
-    fetchImpl: (async (input: RequestInfo | URL) => {
+    fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
       events.push("fetch");
-      const mint = new URL(String(input)).searchParams.get("outputMint") ?? SPACEX;
-      return jsonResponse(buildBody(mint, 22));
+      // 23 static accounts: the buy with the ATA is 1250 bytes, the buy alone is 1112.
+      // Signer flags on the route are cleared, so 22 now fits beside the ATA.
+      return jsonResponse(buildBody(mintFromJupCall(input, init, SPACEX), 23));
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async () => {
@@ -372,10 +381,9 @@ test("a buy that does not fit with the ATA confirms the ATA before the leg", asy
       requestedMints: [KALSHI, OPENAI, SPACEX],
       now: () => 8_000,
       sleep: async () => {},
-      fetchImpl: (async (input: RequestInfo | URL) => {
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
         events.push("fetch");
-        const mint = new URL(String(input)).searchParams.get("outputMint") ?? SPACEX;
-        return jsonResponse(buildBody(mint, 22));
+        return jsonResponse(buildBody(mintFromJupCall(input, init, SPACEX), 23));
       }) as typeof fetch,
       blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
       simulate: async () => {
@@ -569,9 +577,17 @@ test("program errors 6016-6023 have Polish and English sentences", () => {
     assert.equal(/keeper/i.test(pl), false, String(code));
     assert.equal(/keeper/i.test(en), false, String(code));
   }
-  assert.match(mapBuyError({ code: 6022 }), /PreStocks/);
-  assert.match(mapBuyError({ code: 6023 }, "en"), /24 hours/);
-  assert.match(mapBuyError({ code: 6015 }), /Cena zmieniła się/);
+  const program = "4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF";
+  const ours = (code: number, name: string, hex: string) => ({
+    logs: [
+      `Program ${program} invoke [1]`,
+      `Program log: AnchorError thrown in programs/predca-mainnet/src/instructions/buy_leg.rs:1. Error Code: ${name}. Error Number: ${code}.`,
+      `Program ${program} failed: custom program error: ${hex}`,
+    ],
+  });
+  assert.match(mapBuyError(ours(6022, "MintNotAllowed", "0x1786")), /PreStocks/);
+  assert.match(mapBuyError(ours(6023, "RunExpired", "0x1787"), "en"), /24 hours/);
+  assert.match(mapBuyError(ours(6015, "SlippageExceeded", "0x177f")), /Cena zmieniła się/);
   assert.equal(translate("pl", "auto.error.predca.6004").startsWith("Ten numer zakupu jest zajęty"), true);
 });
 

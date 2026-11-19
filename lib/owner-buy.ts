@@ -1,7 +1,8 @@
 /**
  * Owner-signed manual buy. The wallet is the only signer and the fee payer.
- * Quote and min_out come only from Jupiter /swap/v2/build.
- * noir does not compute min_out.
+ * Quote and min_out come only from a live Jupiter Metis V1 quote
+ * (`onlyDirectRoutes=true`) plus `/swap/v1/swap-instructions`.
+ * noir does not compute min_out and does not build a route.
  */
 
 import {
@@ -24,12 +25,8 @@ import {
   FEE_DISCLOSURE_PL,
   PARTIAL_RUN_EN,
   PARTIAL_RUN_PL,
-  PAUSED_EN,
-  PAUSED_PL,
   PRICE_UNAVAILABLE_EN,
   PRICE_UNAVAILABLE_PL,
-  SLIPPAGE_EN,
-  SLIPPAGE_PL,
 } from "@/lib/disclosures";
 import {
   RUN_STATUS_COMPLETE,
@@ -37,6 +34,7 @@ import {
   RUN_STATUS_PARTIAL,
 } from "@/lib/mainnet-card";
 import { uiTokensFromRaw } from "@/lib/scaled-ui";
+import { translate } from "@/lib/i18n";
 import {
   PRESTOCK_DECIMALS,
   USDC_DECIMALS,
@@ -45,7 +43,10 @@ import {
 } from "@/lib/universe";
 
 export const JUPITER_V6 = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
-export const JUP_BUILD_URL = "https://api.jup.ag/swap/v2/build";
+export const PREDCA_MAINNET_PROGRAM = "4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF";
+/** Metis V1 honors `onlyDirectRoutes`. `/swap/v2/build` ignores it. */
+export const JUP_QUOTE_URL = "https://api.jup.ag/swap/v1/quote";
+export const JUP_IX_URL = "https://api.jup.ag/swap/v1/swap-instructions";
 
 /** sha256("global:owner_buy_leg")[0..8] */
 export const OWNER_BUY_LEG_DISC = Uint8Array.from([234, 12, 39, 232, 198, 114, 66, 194]);
@@ -56,6 +57,8 @@ const DISC_ROUTE = Uint8Array.from([229, 23, 203, 151, 122, 227, 173, 42]);
 const DISC_SHARED_ACCOUNTS_ROUTE = Uint8Array.from([193, 32, 155, 51, 65, 214, 156, 129]);
 
 export const MAX_BYTES_STEPS = [850, 750, 650] as const;
+/** Account cap for the V1 quote. A smaller cap is only a size retry. */
+export const MAX_ACCOUNT_STEPS = [40, 32, 24] as const;
 export const PACKET_LIMIT = 1232;
 export const QUOTE_MAX_AGE_MS = 30_000;
 export const LEG_GAP_MS = 2_000;
@@ -194,62 +197,95 @@ export function progressLabel(
   return null;
 }
 
-export function mapBuyError(err: unknown, locale: "pl" | "en" = "pl"): string {
-  const text = errorText(err);
-  const code = errorCode(err, text);
-  if (code === 6015 || /SlippageExceeded/.test(text)) {
-    return locale === "en" ? SLIPPAGE_EN : SLIPPAGE_PL;
+const PROGRAM_ID_RE = "([1-9A-HJ-NP-Za-km-z]{32,44})";
+const INVOKE_RE = new RegExp(`^Program\\s+${PROGRAM_ID_RE}\\s+invoke\\s+\\[(\\d+)\\]`);
+const SUCCESS_RE = new RegExp(`^Program\\s+${PROGRAM_ID_RE}\\s+success\\b`);
+const FAILED_RE = new RegExp(
+  `^Program\\s+${PROGRAM_ID_RE}\\s+failed(?::\\s*custom program error:\\s*0x([0-9a-fA-F]+))?`,
+);
+const ANCHOR_NUM_RE = /Error Number:\s*(\d+)/;
+const ANCHOR_NAME_RE = /Error Code:\s*([A-Za-z0-9_]+)/;
+const WALLET_REJECT_RE =
+  /user rejected|rejected the request|user denied|user cancel(?:ed|led)|sign_rejected|signature rejected|podpis odrzucony|transakcja odrzucona w portfelu/i;
+
+type LogFrame = { id: string; anchor: { code: number; name: string | null } | null };
+type LogFailure = { id: string; code: number | null; name: string | null };
+
+function popProgram(stack: LogFrame[], id: string): void {
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (stack[i].id === id) {
+      stack.length = i;
+      return;
+    }
   }
-  if (code === 6012 || /\bPaused\b/.test(text)) {
-    return locale === "en" ? PAUSED_EN : PAUSED_PL;
-  }
-  if (code === 6017 || /RunInProgress/.test(text)) {
-    return locale === "en" ? AUTO_RUN_BLOCK_EN : AUTO_RUN_BLOCK_PL;
-  }
-  if (code === 6018 || /LegAlreadyDone/.test(text)) {
-    return locale === "en" ? "This leg is already bought." : "Ta noga jest już kupiona.";
-  }
-  if (code === 6002 || /InsufficientVault/.test(text)) {
-    return locale === "en" ? "Not enough USDC in the vault." : "Za mało USDC w vaultcie.";
-  }
-  if (code === 6013 || /BadJupiterIx/.test(text)) {
-    return locale === "en" ? "The swap route was rejected." : "Trasa swapu została odrzucona.";
-  }
-  if (code === 6020 || /RunOriginMismatch/.test(text)) {
-    return locale === "en" ? AUTO_RUN_BLOCK_EN : AUTO_RUN_BLOCK_PL;
-  }
-  if (/JupiterUnavailable|Cena niedostępna|Price unavailable/.test(text)) {
-    return locale === "en" ? PRICE_UNAVAILABLE_EN : PRICE_UNAVAILABLE_PL;
-  }
-  if (code != null && EXTRA_BUY_ERRORS[code]) {
-    const row = EXTRA_BUY_ERRORS[code];
-    return locale === "en" ? row.en : row.pl;
-  }
-  return locale === "en" ? "The purchase failed." : "Zakup nie powiódł się.";
 }
 
-const EXTRA_BUY_ERRORS: Record<number, { pl: string; en: string }> = {
-  6016: {
-    pl: "Spadek USDC w vaultcie nie zgadza się z kwotą nogi.",
-    en: "The vault USDC decrease does not match the leg amount.",
-  },
-  6019: {
-    pl: "Numer nogi musi być 0, 1 albo 2.",
-    en: "The leg index must be 0, 1, or 2.",
-  },
-  6021: {
-    pl: "Najpierw wstrzymaj zakupy, potem zamknij konfigurację.",
-    en: "Pause purchases before closing the configuration.",
-  },
-  6022: {
-    pl: "Ten token nie jest na liście PreStocks.",
-    en: "This token is not on the PreStocks list.",
-  },
-  6023: {
-    pl: "Otwarty zakup jest starszy niż 24 godziny.",
-    en: "The open purchase is older than 24 hours.",
-  },
-};
+/**
+ * Walk `invoke` / `success` / `failed`. An AnchorError line belongs to the
+ * program on top of the stack. The first AnchorError is the deepest emitter.
+ * Later `Program … failed` lines with the same code are callers propagating it.
+ */
+export function walkProgramLogs(lines: readonly string[]): {
+  failures: LogFailure[];
+  firstAnchor: LogFailure | null;
+  sawFrame: boolean;
+} {
+  const stack: LogFrame[] = [];
+  const failures: LogFailure[] = [];
+  let firstAnchor: LogFailure | null = null;
+  let sawFrame = false;
+  for (const raw of lines) {
+    const line = String(raw).trim();
+    let matched = line.match(INVOKE_RE);
+    if (matched) {
+      sawFrame = true;
+      const depth = Number(matched[2]);
+      while (stack.length >= depth) stack.pop();
+      stack.push({ id: matched[1], anchor: null });
+      continue;
+    }
+    matched = line.match(SUCCESS_RE);
+    if (matched) {
+      sawFrame = true;
+      popProgram(stack, matched[1]);
+      continue;
+    }
+    matched = line.match(FAILED_RE);
+    if (matched) {
+      sawFrame = true;
+      const id = matched[1];
+      const hex = matched[2] ? Number.parseInt(matched[2], 16) : null;
+      const frame = [...stack].reverse().find((row) => row.id === id) ?? null;
+      failures.push({
+        id,
+        code: frame?.anchor?.code ?? hex,
+        name: frame?.anchor?.name ?? null,
+      });
+      popProgram(stack, id);
+      continue;
+    }
+    if (/AnchorError/i.test(line) && ANCHOR_NUM_RE.test(line)) {
+      const code = Number(line.match(ANCHOR_NUM_RE)?.[1]);
+      const nameMatch = line.match(ANCHOR_NAME_RE);
+      const top = stack[stack.length - 1];
+      if (!top || !Number.isInteger(code)) continue;
+      if (!top.anchor) top.anchor = { code, name: nameMatch ? nameMatch[1] : null };
+      if (!firstAnchor) firstAnchor = { id: top.id, code, name: nameMatch ? nameMatch[1] : null };
+    }
+  }
+  return { failures, firstAnchor, sawFrame };
+}
+
+export type BuyFailureKind =
+  | { kind: "ours"; code: number }
+  | { kind: "jupiter_slippage" }
+  | { kind: "jupiter_route" }
+  | { kind: "wallet" }
+  | { kind: "rpc" }
+  | { kind: "no_direct_route" }
+  | { kind: "price" }
+  | { kind: "message"; text: string }
+  | { kind: "unknown" };
 
 function errorText(err: unknown): string {
   if (err instanceof Error) return `${err.message}\n${JSON.stringify(err)}`;
@@ -261,18 +297,97 @@ function errorText(err: unknown): string {
   }
 }
 
-function errorCode(err: unknown, text: string): number | null {
-  if (err && typeof err === "object") {
-    const code = (err as { code?: unknown }).code;
-    if (typeof code === "number") return code;
-    const number = (err as { error?: { errorCode?: { number?: unknown } } }).error?.errorCode?.number;
-    if (typeof number === "number") return number;
+function logLinesOf(err: unknown, text: string): string[] {
+  if (err && typeof err === "object" && Array.isArray((err as { logs?: unknown }).logs)) {
+    const logs = (err as { logs: unknown[] }).logs.map((line) => String(line));
+    if (logs.length > 0) return logs;
   }
-  const anchor = text.match(/Error Number:\s*(\d+)/);
-  if (anchor) return Number(anchor[1]);
-  const custom = text.match(/custom program error:\s*0x([0-9a-fA-F]+)/);
-  if (custom) return Number.parseInt(custom[1], 16);
+  return text.split(/\r?\n/);
+}
+
+function anchorCodeFromText(text: string): number | null {
+  const named = text.match(/Error Number:\s*(\d+)/);
+  if (named) return Number(named[1]);
+  const hex = text.match(/custom program error:\s*0x([0-9a-fA-F]+)/);
+  if (hex) return Number.parseInt(hex[1], 16);
   return null;
+}
+
+function attributeFailure(
+  id: string,
+  code: number | null,
+  name: string | null,
+  ourId: string,
+): BuyFailureKind {
+  if (id !== ourId) {
+    if (id === JUPITER_V6 && (code === 6001 || name === "SlippageToleranceExceeded")) {
+      return { kind: "jupiter_slippage" };
+    }
+    return { kind: "jupiter_route" };
+  }
+  if (code == null) return { kind: "unknown" };
+  return { kind: "ours", code };
+}
+
+/** The program that emits the error owns the code. Jupiter 6001 is slippage, not our ZeroAmount. */
+export function classifyBuyFailure(err: unknown, programId = PREDCA_MAINNET_PROGRAM): BuyFailureKind {
+  if (err instanceof OwnerBuyError) {
+    if (err.code === "no_direct_route") return { kind: "no_direct_route" };
+    if (err.code === "JupiterUnavailable" || err.code === "jupiter" || err.code === "program" || err.code === "route" || err.code === "mint" || err.code === "amount") {
+      return { kind: "price" };
+    }
+    if (err.code === "rpc") return { kind: "rpc" };
+    return { kind: "message", text: err.message };
+  }
+  const text = errorText(err);
+  if (WALLET_REJECT_RE.test(text)) return { kind: "wallet" };
+  const named = err && typeof err === "object" ? (err as { code?: unknown }).code : undefined;
+  if (named === "no_direct_route") return { kind: "no_direct_route" };
+  const ourId =
+    err && typeof err === "object" && typeof (err as { programId?: unknown }).programId === "string"
+      ? (err as { programId: string }).programId
+      : programId;
+  const lines = logLinesOf(err, text);
+  const walked = walkProgramLogs(lines);
+  if (walked.firstAnchor) return attributeFailure(walked.firstAnchor.id, walked.firstAnchor.code, walked.firstAnchor.name, ourId);
+  if (walked.failures.length > 0) {
+    const first = walked.failures[0];
+    return attributeFailure(first.id, first.code, first.name, ourId);
+  }
+  if (!walked.sawFrame) {
+    const blob = lines.concat(text).join("\n");
+    if (blob.includes(ourId) && !blob.includes(JUPITER_V6)) {
+      const code = anchorCodeFromText(blob);
+      if (code != null) return { kind: "ours", code };
+    }
+    if (/JupiterUnavailable|Cena niedostępna|Price unavailable/.test(blob)) return { kind: "price" };
+    return { kind: "rpc" };
+  }
+  if (/JupiterUnavailable|Cena niedostępna|Price unavailable/.test(text)) return { kind: "price" };
+  return { kind: "rpc" };
+}
+
+function rpcMessage(locale: "pl" | "en"): string {
+  return translate(locale, "tx.err.rpcDown", { detail: "" });
+}
+
+function ourProgramMessage(code: number, locale: "pl" | "en"): string {
+  const key = `mainnet.buy.${code}`;
+  const text = translate(locale, key);
+  return text === key ? translate(locale, "mainnet.purchaseUnknown") : text;
+}
+
+export function mapBuyError(err: unknown, locale: "pl" | "en" = "pl"): string {
+  const kind = classifyBuyFailure(err);
+  if (kind.kind === "ours") return ourProgramMessage(kind.code, locale);
+  if (kind.kind === "jupiter_slippage") return translate(locale, "mainnet.jupiterSlippage");
+  if (kind.kind === "jupiter_route") return translate(locale, "mainnet.jupiterRoute");
+  if (kind.kind === "no_direct_route") return translate(locale, "mainnet.noDirectRoute");
+  if (kind.kind === "wallet") return translate(locale, "tx.err.walletRejected");
+  if (kind.kind === "price") return locale === "en" ? PRICE_UNAVAILABLE_EN : PRICE_UNAVAILABLE_PL;
+  if (kind.kind === "message") return kind.text;
+  if (kind.kind === "rpc") return rpcMessage(locale);
+  return translate(locale, "mainnet.purchaseUnknown");
 }
 
 export type JupAccount = { pubkey: string; isSigner: boolean; isWritable: boolean };
@@ -287,6 +402,8 @@ export type JupBuild = {
   outputMint: string | null;
   inAmount: bigint | null;
   lookupTables: Record<string, string[]>;
+  /** Present when the response did not inline the table contents. */
+  lookupTableAddresses: string[];
 };
 
 function discEquals(data: Uint8Array, disc: Uint8Array): boolean {
@@ -295,12 +412,53 @@ function discEquals(data: Uint8Array, disc: Uint8Array): boolean {
   return true;
 }
 
-export function sourceIndexForSwap(data: Uint8Array): number {
-  if (discEquals(data, DISC_ROUTE_V2)) return 1;
-  if (discEquals(data, DISC_SHARED_ACCOUNTS_ROUTE_V2)) return 2;
-  if (discEquals(data, DISC_ROUTE)) return 2;
-  if (discEquals(data, DISC_SHARED_ACCOUNTS_ROUTE)) return 3;
+const ROUTE_LAYOUTS: { disc: Uint8Array; source: number; destination: number }[] = [
+  { disc: DISC_ROUTE_V2, source: 1, destination: 2 },
+  { disc: DISC_SHARED_ACCOUNTS_ROUTE_V2, source: 2, destination: 5 },
+  { disc: DISC_ROUTE, source: 2, destination: 3 },
+  { disc: DISC_SHARED_ACCOUNTS_ROUTE, source: 3, destination: 6 },
+];
+
+export function routeLayout(data: Uint8Array): { source: number; destination: number } {
+  for (const row of ROUTE_LAYOUTS) {
+    if (discEquals(data, row.disc)) return { source: row.source, destination: row.destination };
+  }
   throw new OwnerBuyError("route", "Unsupported swap instruction");
+}
+
+export function sourceIndexForSwap(data: Uint8Array): number {
+  return routeLayout(data).source;
+}
+
+function mintEquals(value: unknown, mint: string): boolean {
+  if (typeof value !== "string" || value.length === 0) return false;
+  if (value === mint) return true;
+  try {
+    return new PublicKey(value).equals(new PublicKey(mint));
+  } catch {
+    return false;
+  }
+}
+
+/** Every hop is USDC → the target mint. A split across pools of that pair is still direct. */
+export function routePlanIsDirect(routePlan: unknown, outputMint: string): boolean {
+  if (!Array.isArray(routePlan) || routePlan.length === 0) return false;
+  for (const step of routePlan) {
+    if (!step || typeof step !== "object") return false;
+    const info = (step as { swapInfo?: unknown }).swapInfo;
+    const row = (info && typeof info === "object" ? info : step) as Record<string, unknown>;
+    if (!mintEquals(row.inputMint, USDC_MAINNET_MINT)) return false;
+    if (!mintEquals(row.outputMint, outputMint)) return false;
+  }
+  return true;
+}
+
+export function quoteHasNoRoute(body: unknown): boolean {
+  if (!body || typeof body !== "object") return false;
+  const row = body as Record<string, unknown>;
+  if (Array.isArray(row.routePlan) && row.routePlan.length === 0) return true;
+  const blob = `${row.error ?? ""} ${row.message ?? ""} ${row.errorCode ?? ""}`;
+  return /no routes found|could_not_find_any_route|NO_ROUTES_FOUND/i.test(blob);
 }
 
 function asBigint(value: unknown): bigint | null {
@@ -310,25 +468,54 @@ function asBigint(value: unknown): bigint | null {
   return null;
 }
 
-export function jupBuildUrl(args: {
+export function jupQuoteUrl(args: {
   inputMint?: string;
   outputMint: string;
   amount: bigint;
-  taker: string;
-  destinationTokenAccount: string;
   slippageBps: number;
-  maxBytes: number;
+  maxAccounts: number;
 }): string {
   const q = new URLSearchParams({
     inputMint: args.inputMint ?? USDC_MAINNET_MINT,
     outputMint: args.outputMint,
     amount: args.amount.toString(),
-    taker: args.taker,
-    destinationTokenAccount: args.destinationTokenAccount,
     slippageBps: String(args.slippageBps),
-    maxBytes: String(args.maxBytes),
+    onlyDirectRoutes: "true",
+    maxAccounts: String(args.maxAccounts),
   });
-  return `${JUP_BUILD_URL}?${q.toString()}`;
+  return `${JUP_QUOTE_URL}?${q.toString()}`;
+}
+
+/** No platform fee. The taker is the vault user PDA. Destination is the owner ATA. */
+export function jupSwapIxBody(args: {
+  quoteResponse: unknown;
+  userPublicKey: string;
+  destinationTokenAccount: string;
+}): Record<string, unknown> {
+  return {
+    quoteResponse: args.quoteResponse,
+    userPublicKey: args.userPublicKey,
+    destinationTokenAccount: args.destinationTokenAccount,
+    wrapAndUnwrapSol: false,
+    skipUserAccountsRpcCalls: true,
+  };
+}
+
+export function mergeQuoteAndSwap(quote: unknown, ix: unknown): Record<string, unknown> {
+  const left = quote && typeof quote === "object" ? (quote as Record<string, unknown>) : {};
+  const right = ix && typeof ix === "object" ? (ix as Record<string, unknown>) : {};
+  return {
+    inputMint: left.inputMint,
+    outputMint: left.outputMint,
+    inAmount: left.inAmount,
+    outAmount: left.outAmount,
+    otherAmountThreshold: left.otherAmountThreshold,
+    routePlan: left.routePlan,
+    swapInstruction: right.swapInstruction,
+    setupInstructions: right.setupInstructions,
+    addressesByLookupTableAddress: right.addressesByLookupTableAddress,
+    addressLookupTableAddresses: right.addressLookupTableAddresses,
+  };
 }
 
 export function parseJupBuild(
@@ -387,6 +574,9 @@ export function parseJupBuild(
     }
   }
   const rewritten = accounts.map((acc) => ({ ...acc }));
+  const lookupTableAddresses = Array.isArray(body.addressLookupTableAddresses)
+    ? body.addressLookupTableAddresses.map((item) => String(item))
+    : [];
   return {
     programId,
     accounts: rewritten,
@@ -397,16 +587,43 @@ export function parseJupBuild(
     outputMint,
     inAmount,
     lookupTables,
+    lookupTableAddresses,
   };
 }
 
-/** Replace the Jupiter source token account with the USDC vault. */
-export function rewriteVaultSource(build: JupBuild, vault: PublicKey): JupAccount[] {
-  const index = sourceIndexForSwap(build.data);
-  if (!build.accounts[index]) throw new OwnerBuyError("route", "Swap source missing");
-  return build.accounts.map((acc, i) =>
-    i === index ? { ...acc, pubkey: vault.toBase58(), isSigner: false } : { ...acc, isSigner: false },
-  );
+/**
+ * Replace every copy of the taker source (USDC ATA) with the vault ATA and
+ * every copy of the taker destination with the owner Token-2022 ATA.
+ * Position and pubkey both count. Writable stays as Jupiter set it, except a
+ * replaced token account is writable. Signer flags are cleared.
+ */
+export function rewriteSwapAccounts(build: JupBuild, vault: PublicKey, destination: PublicKey): JupAccount[] {
+  const layout = routeLayout(build.data);
+  const sourceRow = build.accounts[layout.source];
+  const destRow = build.accounts[layout.destination];
+  if (!sourceRow || !destRow) throw new OwnerBuyError("route", "Swap source missing");
+  const vaultKey = vault.toBase58();
+  const destKey = destination.toBase58();
+  const originalSource = new PublicKey(sourceRow.pubkey).toBase58();
+  const originalDest = new PublicKey(destRow.pubkey).toBase58();
+  const normalized = build.accounts.map((row) => {
+    let pubkey = row.pubkey;
+    try {
+      pubkey = new PublicKey(row.pubkey).toBase58();
+    } catch {
+      pubkey = row.pubkey;
+    }
+    if (pubkey === originalSource) {
+      return { pubkey: vaultKey, isSigner: false, isWritable: true };
+    }
+    if (originalDest !== destKey && pubkey === originalDest) {
+      return { pubkey: destKey, isSigner: false, isWritable: true };
+    }
+    return { pubkey, isSigner: false, isWritable: row.isWritable };
+  });
+  normalized[layout.source] = { pubkey: vaultKey, isSigner: false, isWritable: true };
+  normalized[layout.destination] = { pubkey: destKey, isSigner: false, isWritable: true };
+  return normalized;
 }
 
 export function encodeOwnerBuyData(args: {
@@ -484,7 +701,8 @@ export function assembleOwnerBuy(input: AssembleInput): VersionedTransaction {
       ),
     );
   }
-  const remaining = rewriteVaultSource(input.build, input.vault);
+  const destination = ataFor(input.owner, new PublicKey(input.outputMint));
+  const remaining = rewriteSwapAccounts(input.build, input.vault, destination);
   const data = encodeOwnerBuyData({
     runIndex: input.runIndex,
     leg: input.leg,
@@ -534,6 +752,8 @@ export type BuyPreviewLine = {
   feeText: string;
   networkFeeLamports: number;
   ataRentLamports: number;
+  skipped?: boolean;
+  skipReason?: string | null;
 };
 
 export function buyPreviewLine(args: {
@@ -568,6 +788,26 @@ export function buyPreviewLine(args: {
     feeText: locale === "en" ? FEE_DISCLOSURE_EN : FEE_DISCLOSURE_PL,
     networkFeeLamports: args.networkFeeLamports,
     ataRentLamports: args.ataRentLamports,
+    skipped: false,
+    skipReason: null,
+  };
+}
+
+export function skippedBuyPreview(mint: string, leg: number, reason: string): BuyPreviewLine {
+  return {
+    name: nameForMint(mint) ?? mint,
+    mint,
+    leg,
+    usdc: 0,
+    uiTokens: 0,
+    minUiTokens: 0,
+    effectivePrice: null,
+    usdPrice: null,
+    feeText: reason,
+    networkFeeLamports: 0,
+    ataRentLamports: 0,
+    skipped: true,
+    skipReason: reason,
   };
 }
 
