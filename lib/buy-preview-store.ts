@@ -5,6 +5,10 @@ import type { BuyPreviewLine } from "@/lib/owner-buy";
 export type StoredBuyPreview = {
   lines: BuyPreviewLine[];
   at: number;
+  /** Shown before signing only when this buy replaces an open run. */
+  supersedes: boolean;
+  /** Fresh buy after a partial automatic run. */
+  manualIsNewTrio: boolean;
 };
 
 let current: StoredBuyPreview | null = null;

@@ -52,8 +52,8 @@ const samples: Array<{ name: string; raw: string; pl: string; en: string }> = [
   {
     name: "insufficient lamports",
     raw: "Transfer: insufficient lamports 1400, need 5000000. custom program error: 0x1",
-    pl: "Zakup w kolejce – wykonamy go wkrótce.",
-    en: "Purchase queued – we'll complete it shortly.",
+    pl: "Zakup automatyczny czeka na warunki startu.",
+    en: "The automatic purchase is waiting for the start conditions.",
   },
   {
     name: "insufficient vault usdc",

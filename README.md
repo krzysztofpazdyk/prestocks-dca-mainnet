@@ -172,7 +172,9 @@ Jeden przycisk **Select Wallet** otwiera listę: Phantom, Solflare i — gdy ust
 
 Sieć portfela jest równa `NEXT_PUBLIC_CLUSTER`: `mainnet` → `solana:mainnet`, w każdym innym przypadku (także brak zmiennej) → `solana:devnet`. Aplikacja nigdy nie wybiera mainnetu sama.
 
-## Mainnet (6.0.1)
+## Mainnet (6.0.2)
+
+Zakup automatyczny to jedna próba: kupuje to, co da się kupić, resztę pomija i od razu się kończy. Niewydane USDC zostaje w vaulcie. Nie ma okna czasowego. Zakup ręczny i wypłata są zawsze dostępne. Nowy zakup zastępuje otwarty i zamyka go jako częściowy.
 
 To repo (`prestocks-dca-mainnet`) buduje się z `NEXT_PUBLIC_BASE_PATH=/prestocks-dca-mainnet`. Domyślny klaster w kodzie zostaje `devnet`, dopóki build nie ustawi `NEXT_PUBLIC_CLUSTER=mainnet`.
 

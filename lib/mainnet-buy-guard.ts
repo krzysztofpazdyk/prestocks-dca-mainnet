@@ -4,7 +4,7 @@
  */
 
 import { mintExcluded, proposeMainnetTrio } from "@/lib/exclude-flags";
-import { missingLegs, RUN_WINDOW_SEC, type RunSnap } from "@/lib/owner-buy";
+import { missingLegs, type RunSnap } from "@/lib/owner-buy";
 import { RUN_STATUS_OPEN } from "@/lib/mainnet-card";
 import { MINTS, nameForMint } from "@/lib/universe";
 
@@ -23,7 +23,6 @@ export type MainnetGuardInput = {
   requestedNames: readonly string[];
   mode: MainnetBuyMode;
   card: RunSnap | null;
-  nowSec: number;
   locale?: "pl" | "en";
 };
 
@@ -43,13 +42,11 @@ function text(locale: "pl" | "en", pl: string, en: string): string {
   return locale === "en" ? en : pl;
 }
 
-/** Open manual run, younger than 24h, with at least one leg still empty. */
-export function openManualRetry(card: RunSnap | null, nowSec: number): boolean {
+/** Open manual run with at least one leg still empty. No age check. */
+export function openManualRetry(card: RunSnap | null): boolean {
   if (!card || !card.hasRun || card.runStatus !== RUN_STATUS_OPEN) return false;
   if (card.runOrigin !== ORIGIN_MANUAL) return false;
   if (card.runMints.length !== 3) return false;
-  const age = nowSec - Number(card.runOpenTs);
-  if (!(age >= 0) || age >= RUN_WINDOW_SEC) return false;
   return missingLegs(card.legsDone).length > 0;
 }
 
@@ -82,7 +79,7 @@ export function guardMainnetBuy(input: MainnetGuardInput): MainnetGuardOk | Main
   }
 
   if (input.mode === "retry") {
-    if (!openManualRetry(input.card, input.nowSec) || !input.card) {
+    if (!openManualRetry(input.card) || !input.card) {
       return {
         ok: false,
         reason: "no-run",

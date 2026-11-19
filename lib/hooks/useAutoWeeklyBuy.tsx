@@ -25,6 +25,7 @@ import {
   keeperPublicStatus,
   type KeeperMode,
   type KeeperRunResult,
+  type LastPass,
 } from "@/lib/keeper-client";
 import { rankPrefsForApi, readRankPrefs } from "@/lib/rank-prefs";
 import { DEFAULT_SETTINGS, type JevRank } from "@/lib/mock-data";
@@ -102,6 +103,8 @@ export type AutoWeeklyBuyApi = {
   feeEnabled: boolean;
   /** Recent runs from /public/status. Empty until a read succeeds. */
   fees: PurchaseFeeRow[];
+  /** Last automatic attempt from public status. Null when the read has none. */
+  lastPass: LastPass | null;
 };
 
 const AutoWeeklyBuyContext = createContext<AutoWeeklyBuyApi | null>(null);
@@ -144,6 +147,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
   const [statusChecked, setStatusChecked] = useState(false);
   const [feeEnabled, setFeeEnabled] = useState(false);
   const [fees, setFees] = useState<PurchaseFeeRow[]>([]);
+  const [lastPass, setLastPass] = useState<LastPass | null>(null);
 
   const ownerKey = publicKey?.toBase58() ?? null;
   // These eight follow the latest render. The copy is a layout effect, so
@@ -232,6 +236,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       setKeeperMode(null);
       setFeeEnabled(false);
       setFees([]);
+      setLastPass(null);
     }
     if (ownerChanged) {
       markStatusResolved(false);
@@ -258,6 +263,9 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       if (st.ok) {
         setFeeEnabled(st.feeEnabled === true);
         setFees(st.fees ?? []);
+        setLastPass(st.lastPass ?? null);
+      } else {
+        setLastPass(null);
       }
       // An enable/disable that started after this read owns the switch.
       if (enabledEpochRef.current !== seenAt) {
@@ -747,6 +755,9 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
     if (st.ok) {
       setFeeEnabled(st.feeEnabled === true);
       setFees(st.fees ?? []);
+      setLastPass(st.lastPass ?? null);
+    } else {
+      setLastPass(null);
     }
     const runMarker = keeperRunMarker(st);
     if (runMarker && runMarker !== seenKeeperRunRef.current) {
@@ -1003,6 +1014,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       statusChecked,
       feeEnabled,
       fees,
+      lastPass,
     }),
     [
       enabled,
@@ -1021,6 +1033,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       statusChecked,
       feeEnabled,
       fees,
+      lastPass,
     ],
   );
 }

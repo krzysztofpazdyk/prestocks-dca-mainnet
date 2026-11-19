@@ -28,6 +28,8 @@ export type MainnetCard = {
   /** f64 bits. Execution fact, not a live Jupiter price. */
   legUiMultiplierBits: bigint[];
   runFeeUsdc: bigint;
+  /** µUSDC refunded from the vault for a token account. Zero means no line. */
+  legRentUsdc: number[];
 };
 
 function viewOf(data: Uint8Array): DataView {
@@ -94,6 +96,8 @@ export function decodeMainnetCard(data: Uint8Array): MainnetCard {
   const legUiMultiplierBits = [0, 1, 2].map((i) => readU64(data, off + i * 8));
   off += 24;
   const runFeeUsdc = readU64(data, off);
+  off += 8;
+  const legRentUsdc = [0, 1, 2].map((i) => viewOf(data).getUint32(off + i * 4, true));
   return {
     maxSlippageBps,
     cardVersion,
@@ -109,6 +113,7 @@ export function decodeMainnetCard(data: Uint8Array): MainnetCard {
     legTs,
     legUiMultiplierBits,
     runFeeUsdc,
+    legRentUsdc,
   };
 }
 

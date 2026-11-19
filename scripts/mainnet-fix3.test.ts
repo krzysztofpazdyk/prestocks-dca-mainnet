@@ -1,5 +1,5 @@
 /**
- * noir 6.0.1 manual buy. Offline. Fetch and RPC are mocked.
+ * noir 6.0.2 manual buy. Offline. Fetch and RPC are mocked.
  * No devnet or mainnet transaction is sent.
  */
 import assert from "node:assert/strict";
@@ -407,10 +407,10 @@ test("errors are classified by the program that emitted them", () => {
     6002: "Za mało USDC w vaultcie.",
     6013: "Trasa swapu została odrzucona.",
     6016: "Spadek USDC w vaultcie nie zgadza się z kwotą nogi.",
-    6017: "Trwa zakup automatyczny. Spróbuj później.",
+    6017: "Zakup został zastąpiony innym zakupem. Odśwież kartę.",
     6018: "Ta noga jest już kupiona.",
     6022: "Ten token nie jest na liście PreStocks.",
-    6023: "Otwarty zakup jest starszy niż 24 godziny.",
+    6023: "Zakup został zastąpiony innym zakupem. Odśwież kartę.",
   };
   for (const [code, text] of Object.entries(expected)) {
     const logs = ourLines(Number(code), "Name", Number(code) === 6018 ? "occurred" : "thrown");

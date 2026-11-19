@@ -35,6 +35,7 @@ import {
   missingLegs,
   parseJupBuild,
   planManualBuy,
+  planManualRetry,
   previewHasFeeText,
   progressLabel,
   quoteSlippageBps,
@@ -310,27 +311,35 @@ function snap(over: Partial<RunSnap> = {}): RunSnap {
   };
 }
 
-test("run planning continues only the missing leg and blocks an open automatic run", () => {
+test("run planning always opens a new run; retry is a separate action", () => {
   assert.deepEqual(missingLegs(0b011), [2]);
   assert.deepEqual(missingLegs(0b101), [1]);
-  const retry = planManualBuy(snap({ legsDone: 0b101 }), [ANTH, OPENAI, SPACEX], 2_000);
+  const fresh = planManualBuy(snap({ legsDone: 0b101 }), [ANTH, OPENAI, SPACEX]);
+  assert.equal(fresh.kind, "open");
+  assert.equal(fresh.supersedes, true);
+  assert.equal(fresh.runIndex, BigInt(4));
+  assert.deepEqual(fresh.legs, [0, 1, 2]);
+  const retry = planManualRetry(snap({ legsDone: 0b101 }));
+  assert.ok(retry);
   assert.equal(retry.kind, "continue");
-  if (retry.kind === "continue") {
-    assert.deepEqual(retry.legs, [1]);
-    assert.equal(retry.mints[1], OPENAI);
-    assert.equal(retry.slippageBps, 40);
-  }
+  assert.deepEqual(retry.legs, [1]);
+  assert.equal(retry.mints[1], OPENAI);
+  assert.equal(retry.slippageBps, 40);
+  assert.equal(retry.supersedes, false);
   assert.equal(quoteSlippageBps(0), 50);
   assert.equal(quoteSlippageBps(80), 50);
-  const blocked = planManualBuy(snap({ runOrigin: 1 }), [ANTH, OPENAI, SPACEX], 2_000);
-  assert.equal(blocked.kind, "blocked");
-  if (blocked.kind === "blocked") {
-    assert.equal(/keeper/i.test(blocked.messagePl), false);
-    assert.equal(/keeper/i.test(blocked.messageEn), false);
-    assert.match(blocked.messagePl, /Trwa zakup automatyczny/);
-  }
-  assert.equal(progressLabel(snap({ legsDone: 0b011 }), 2_000), "2/3 tokenów kupione");
-  assert.equal(progressLabel(snap({ legsDone: 0b001, runOpenTs: BigInt(1) }), 90_000), "Zakup częściowy");
+  const autoOpen = planManualBuy(snap({ runOrigin: 1 }), [ANTH, OPENAI, SPACEX]);
+  assert.equal(autoOpen.kind, "open");
+  assert.equal(autoOpen.supersedes, true);
+  assert.equal(autoOpen.runIndex, BigInt(4));
+  const young = planManualBuy(snap({ runOpenTs: BigInt(1) }), [ANTH, OPENAI, SPACEX]);
+  const old = planManualBuy(snap({ runOpenTs: BigInt(34_560_001) }), [ANTH, OPENAI, SPACEX]);
+  assert.equal(young.runIndex, old.runIndex);
+  assert.equal(young.supersedes, old.supersedes);
+  assert.equal(young.kind, old.kind);
+  assert.equal(progressLabel(snap({ legsDone: 0b011 }), "pl"), "2/3 tokenów kupione");
+  assert.equal(progressLabel(snap({ runStatus: 3, legsDone: 0b001 }), "pl"), "Zakup częściowy");
+  assert.equal(progressLabel(snap({ legsDone: 0b001, runOpenTs: BigInt(1) }), "pl"), "1/3 tokenów kupione");
   const our = "4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF";
   const ourSlip = [
     `Program ${our} invoke [1]`,
@@ -539,31 +548,42 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
     send: async () => "sig3",
     confirm: async () => ({ err: null }),
     ataExists: Object.fromEntries(mints.map((mint) => [mint, true])),
+    mode: "retry",
   });
   assert.equal(again.length, 2);
   assert.equal(again[0].includes(OPENAI), true);
 
-  const blocked = await previewOwnerBuy({
+  const openAuto = snap({ runOrigin: 1, runIndex: BigInt(3), runStatus: 1 });
+  const replaced = await previewOwnerBuy({
     owner,
     config,
     userConfig,
     vault,
     programId,
-    card: snap({ runOrigin: 1 }),
+    card: openAuto,
     requestedMints: mints,
     now: () => 2_000,
-    fetchImpl: (async () => {
-      throw new Error("should not fetch");
+    sleep: async () => {},
+    fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const call = mintFromJupCall(input, init);
+      return jsonResponse(buildBody({
+        source: vault,
+        outAmount: "1000",
+        minOut: "900",
+        outputMint: call.mint,
+        amount: "1000000",
+      }));
     }) as typeof fetch,
-    blockhash: async () => "hash",
+    blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async () => ({ err: null, units: 1, logs: [] }),
-    signAll: async () => {
-      throw new Error("should not sign");
-    },
+    signAll: async (txs) => txs,
     send: async () => "no",
+    ataExists: Object.fromEntries(mints.map((mint) => [mint, true])),
   });
-  assert.equal(blocked.blocked, true);
-  assert.equal(/keeper/i.test(blocked.message ?? ""), false);
+  assert.equal(replaced.blocked, false);
+  assert.equal(replaced.prepared?.runIndex, openAuto.runIndex + BigInt(1));
+  assert.equal(replaced.prepared?.supersedes, true);
+  assert.equal(/keeper/i.test(replaced.message ?? ""), false);
 });
 
 test("Jupiter 429 blocks the buy and does not keep an old quote", async () => {

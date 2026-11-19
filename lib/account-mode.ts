@@ -83,8 +83,8 @@ export type DeferKind = "updating" | "queued" | null;
 
 /**
  * `user_not_migrated` is the same quiet banner as a 59-byte 6020.
- * `owner_ata_missing` is the existing neutral "purchase queued" line.
- * Any other deferred phase stays queued, as it does today.
+ * `owner_ata_missing` is not a waiting state: the purchase service creates
+ * the token account itself. Any other deferred phase stays queued.
  */
 export function classifyDefer(status: {
   phase?: string | null;
@@ -93,7 +93,7 @@ export function classifyDefer(status: {
 }): DeferKind {
   const reason = (status.deferReason ?? "").trim();
   if (reason === "user_not_migrated") return "updating";
-  if (reason === "owner_ata_missing") return "queued";
+  if (reason === "owner_ata_missing") return null;
   if (status.phase === "deferred") return "queued";
   const err = status.error ?? "";
   if (
