@@ -4,6 +4,7 @@
  * A wallet signature is required only for enable, disable, and prefs.
  */
 
+import { autoIntervalMs, type BetaFlag } from "@/lib/beta-limits";
 import { type PurchaseFeeRow } from "@/lib/fee-display";
 import { readTypesafeKey } from "@/lib/keys";
 import {
@@ -493,7 +494,18 @@ function intervalMs(value: unknown): number | null {
 export function keeperNextBuyAtMs(
   status: KeeperRunResult,
   fallbackLastBuyTs?: number | null,
+  beta?: BetaFlag,
 ): number | null {
+  // When the caller passes a mode, the anchor is lastRunTs plus the program
+  // interval. Keeper nextAt and runOpenTs are not used.
+  if (beta !== undefined) {
+    const lastRun = [status.lastRunTs, status.last_run_ts]
+      .map(timestampMs)
+      .find((value): value is number => value != null);
+    if (lastRun == null) return null;
+    return lastRun + autoIntervalMs(beta);
+  }
+
   const direct = [status.nextAt, status.next_buy_at]
     .map(timestampMs)
     .find((value): value is number => value != null);
@@ -514,7 +526,7 @@ export function keeperNextBuyAtMs(
     .map(intervalMs)
     .find((value): value is number => value != null);
   // Weekly schedule fallback when status omits an interval. Not a purchase-run window.
-  return lastBuy + (interval ?? 7 * 24 * 60 * 60 * 1000);
+  return lastBuy + (interval ?? autoIntervalMs(false));
 }
 
 const TRANSITIONAL_PUBLIC_PHASES = new Set([

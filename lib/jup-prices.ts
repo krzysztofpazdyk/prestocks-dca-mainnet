@@ -10,6 +10,8 @@ import { effectiveUiMultiplier, uiMultiplierFromMintAccount } from "@/lib/scaled
 import { MINTS, REFERENCE_MINTS } from "@/lib/universe";
 
 export const JUP_PRICE_DEFAULT = "https://api.jup.ag/price/v3";
+/** Wrapped SOL mint. An identifier, not a price. */
+export const SOL_MINT = "So11111111111111111111111111111111111111112";
 export const JUP_CACHE_KEY = "noir3.predca.jupPrices.v2";
 /** Display cache only. Never written to localStorage or sessionStorage. */
 export const JUP_MEMORY_MAX_AGE_MS = 30_000;
@@ -480,6 +482,35 @@ async function fetchJupOnce(
     throw e;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * Live SOL/USD from Jupiter Price API v3. A missing row or a failed read is null.
+ * Callers must not substitute a written price.
+ */
+export async function fetchSolUsd(opts?: {
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<number | null> {
+  const fetchImpl = opts?.fetchImpl ?? fetch;
+  const timeoutMs = opts?.timeoutMs ?? JUP_TIMEOUT_MS;
+  const base = (process.env.NEXT_PUBLIC_JUP_PRICE_URL?.trim() || JUP_PRICE_DEFAULT).replace(
+    /\/$/,
+    "",
+  );
+  const root = base.split("?")[0];
+  const url = `${root}?ids=${SOL_MINT}`;
+  try {
+    const raw = await fetchJupOnce(url, fetchImpl, timeoutMs);
+    if (!raw || typeof raw !== "object") return null;
+    const row = (raw as Record<string, unknown>)[SOL_MINT];
+    if (!row || typeof row !== "object") return null;
+    const price = (row as { usdPrice?: unknown }).usdPrice;
+    if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) return null;
+    return price;
+  } catch {
+    return null;
   }
 }
 

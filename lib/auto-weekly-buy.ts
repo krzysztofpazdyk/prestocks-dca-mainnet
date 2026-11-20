@@ -2,17 +2,19 @@
  * Weekly auto-buy from the Predca vault (on-chain only).
  *
  * GitHub Pages is static and simulate_buy still needs a wallet signature, so
- * this runs in the open tab: one purchase per 7 days from the last successful
- * on-chain buy (RunRecord ts / lastRunTs).
+ * this runs in the open tab. The gap after the last successful on-chain buy
+ * (RunRecord ts / lastRunTs) is one hour while beta is on or unknown, and
+ * seven days after beta ends.
  *
  * Keeper ranking is chosen by the keeper. Manual Buy on Overview uses the
  * metrics list in the UI. Those paths are intentionally separate.
  */
 
+import { autoIntervalMs, type BetaFlag } from "@/lib/beta-limits";
 import { DEFAULT_SETTINGS } from "@/lib/mock-data";
 
-/** Weekly cadence. Not a purchase-run window. */
-export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+/** Weekly cadence. Not a purchase-run window. Beta uses autoIntervalMs. */
+export const WEEK_MS = autoIntervalMs(false);
 export const AUTO_BUY_RETRY_MS = 15 * 60 * 1000;
 export const AUTO_BUY_TICK_MS = 60 * 1000;
 /**
@@ -207,6 +209,8 @@ export function shouldCommitAutoBuyEnabled(ran: {
 export const LS_AUTO_WEEKLY_BUY = "noir3.prestocks.autoWeeklyBuy";
 export const LS_AUTO_WEEKLY_META = "noir3.prestocks.autoWeeklyBuy.meta";
 export const LS_WEEKLY_BUDGET = "noir3.predca_weekly_budget_usd";
+/** Manual run total in USD. Independent of the automaton budget. Scoped by owner. */
+export const LS_MANUAL_BUY_USD = "noir3.predca_manual_buy_usd";
 /**
  * Set once when the unscoped noir3 budget key is discarded.
  * Does not read noir / noir2 keys on the shared Pages origin.
@@ -360,6 +364,64 @@ export function readStoredWeeklyBudgetUsd(owner?: string | null): number | null 
   }
 }
 
+let manualBuyRev = 0;
+const manualBuyListeners = new Set<() => void>();
+
+function bumpManualBuy(): void {
+  manualBuyRev += 1;
+  for (const listener of manualBuyListeners) listener();
+}
+
+export function subscribeManualBuy(listener: () => void): () => void {
+  manualBuyListeners.add(listener);
+  return () => {
+    manualBuyListeners.delete(listener);
+  };
+}
+
+export function manualBuyRevision(): number {
+  return manualBuyRev;
+}
+
+export function manualBuyServerRevision(): number {
+  return 0;
+}
+
+/** Stored manual total, or null when this wallet has not set one. */
+export function readStoredManualBuyUsd(owner?: string | null): number | null {
+  try {
+    if (typeof localStorage === "undefined" || !hasOwner(owner)) return null;
+    const raw = localStorage.getItem(scopedLsKey(LS_MANUAL_BUY_USD, owner));
+    if (!raw) return null;
+    const n = Number(raw.trim().replace(",", "."));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Manual total for the field and the buy. A missing key shows the current
+ * budget for convenience and does not write it.
+ */
+export function readManualBuyTotalUsd(owner: string | null | undefined, budgetFallback: number): number {
+  const stored = readStoredManualBuyUsd(owner);
+  if (stored != null) return stored;
+  return Number.isFinite(budgetFallback) && budgetFallback > 0 ? budgetFallback : 0;
+}
+
+export function writeManualBuyUsd(amount: number, owner?: string | null): void {
+  if (!hasOwner(owner)) return;
+  try {
+    if (typeof localStorage !== "undefined" && Number.isFinite(amount) && amount > 0) {
+      localStorage.setItem(scopedLsKey(LS_MANUAL_BUY_USD, owner), String(amount));
+      bumpManualBuy();
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export function writeWeeklyBudgetUsd(
   amount: number,
   owner?: string | null,
@@ -464,14 +526,22 @@ export function lastPurchaseMsFromInputs(opts: {
   return Math.max(...candidates);
 }
 
-export function isWeeklyBuyDue(lastPurchaseMs: number | null, nowMs: number): boolean {
+export function isWeeklyBuyDue(
+  lastPurchaseMs: number | null,
+  nowMs: number,
+  beta: BetaFlag = false,
+): boolean {
   if (lastPurchaseMs == null || lastPurchaseMs <= 0) return true;
-  return nowMs - lastPurchaseMs >= WEEK_MS;
+  return nowMs - lastPurchaseMs >= autoIntervalMs(beta);
 }
 
-export function nextWeeklyBuyAt(lastPurchaseMs: number | null, nowMs: number): number {
+export function nextWeeklyBuyAt(
+  lastPurchaseMs: number | null,
+  nowMs: number,
+  beta: BetaFlag = false,
+): number {
   if (lastPurchaseMs == null || lastPurchaseMs <= 0) return nowMs;
-  return lastPurchaseMs + WEEK_MS;
+  return lastPurchaseMs + autoIntervalMs(beta);
 }
 
 export function decideAutoBuy(opts: {
@@ -480,15 +550,16 @@ export function decideAutoBuy(opts: {
   nowMs: number;
   lastPurchaseMs: number | null;
   lastAttemptMs: number;
+  beta?: BetaFlag;
 }): AutoBuyDecision {
-  const nextAt = nextWeeklyBuyAt(opts.lastPurchaseMs, opts.nowMs);
+  const nextAt = nextWeeklyBuyAt(opts.lastPurchaseMs, opts.nowMs, opts.beta ?? false);
   if (!opts.enabled) {
     return { attempt: false, reason: "off", nextAt };
   }
   if (opts.busy) {
     return { attempt: false, reason: "busy", nextAt };
   }
-  if (!isWeeklyBuyDue(opts.lastPurchaseMs, opts.nowMs)) {
+  if (!isWeeklyBuyDue(opts.lastPurchaseMs, opts.nowMs, opts.beta ?? false)) {
     return { attempt: false, reason: "not_due", nextAt };
   }
   const attemptMs = opts.lastAttemptMs;

@@ -122,7 +122,7 @@ test("wallet refs are no longer assigned in the component body", () => {
   ]) {
     assert.equal(auto.includes(gone), false, gone);
   }
-  assert.equal((auto.match(/commitLatestRef\(/g) ?? []).length, 8);
+  assert.equal((auto.match(/commitLatestRef\(/g) ?? []).length, 10);
   assertLayoutBeforeEffect(auto, "function useAutoWeeklyBuyImpl");
 });
 

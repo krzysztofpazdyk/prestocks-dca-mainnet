@@ -59,11 +59,11 @@ test("Settings keeps the draft until it parses, and Overview asks before the buy
     overview.indexOf("async function handlePurchase"),
     overview.indexOf("const depositPresentation"),
   );
-  const confirmAt = purchase.indexOf("needsBudgetConfirm(");
-  const dupAt = purchase.indexOf("tryEnterDupCheck");
-  const syncAt = purchase.indexOf("setWeeklyBudget");
-  assert.ok(confirmAt >= 0 && dupAt > confirmAt);
-  assert.ok(syncAt > dupAt);
+  assert.equal(purchase.includes("needsBudgetConfirm("), false);
+  assert.equal(purchase.includes("setWeeklyBudget"), false);
+  assert.equal(purchase.includes("readBeta"), false);
+  assert.equal(purchase.includes("runOpenTs"), false);
+  assert.ok(purchase.indexOf("tryEnterDupCheck") > 0);
 
   function values(key: string): string[] {
     const re = new RegExp(`"${key.replace(/\./g, "\\.")}":\\s*"([^"]*)"`, "g");

@@ -12,6 +12,7 @@ import type { Predca } from "@/types/predca";
 import {
   LS_AUTO_WEEKLY_BUY,
   LS_AUTO_WEEKLY_META,
+  LS_MANUAL_BUY_USD,
   LS_WEEKLY_BUDGET,
   scopedLsKey,
 } from "@/lib/auto-weekly-buy";
@@ -144,6 +145,7 @@ export function clearClosedOwnerState(storage: Storage, owner: string): void {
     scopedLsKey(LS_AUTO_WEEKLY_BUY, owner),
     scopedLsKey(LS_AUTO_WEEKLY_META, owner),
     scopedLsKey(LS_WEEKLY_BUDGET, owner),
+    scopedLsKey(LS_MANUAL_BUY_USD, owner),
   ];
   for (const key of exact) storage.removeItem(key);
   const prefix = `${RUN_ORIGIN_LS_PREFIX}.${owner}.`;

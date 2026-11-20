@@ -70,6 +70,16 @@ import {
   writeWeeklyDraft,
 } from "@/lib/weekly-budget";
 import { useAutoWeeklyBuy } from "@/lib/hooks/useAutoWeeklyBuy";
+import { useBeta } from "@/lib/hooks/useBeta";
+import { BetaBanner } from "@/components/BetaBanner";
+import {
+  autoBudgetOverCap,
+  betaMaxUsdLabel,
+  betaWeeklyBudgetMaxUsd,
+  clampAutoBudgetUsd,
+  gateEnableAuto,
+  gateSaveBudget,
+} from "@/lib/beta-limits";
 import { isMainnetCluster } from "@/lib/cluster";
 import { closeAccountUi } from "@/lib/close-account";
 import { useIsClient } from "@/lib/hooks/useIsClient";
@@ -101,6 +111,8 @@ function budgetTxNotice(
 export function SettingsView() {
   const predca = usePredca();
   const autoBuy = useAutoWeeklyBuy();
+  const { beta, refresh: refreshBeta } = useBeta();
+  const [budgetNote, setBudgetNote] = useState<"clamped" | null>(null);
   const { connected, publicKey } = useWallet();
   const signMessage = useKeeperSignMessage();
   // Read in the prefs effect below, after this layout update. The first
@@ -187,6 +199,8 @@ export function SettingsView() {
   const weekly = weeklyLive ? weeklyLive.weekly : hydratedWeekly.amount;
   const weeklyDraft = weeklyLive ? weeklyLive.draft : hydratedWeekly.draft;
   function setWeekly(value: number) {
+    const clamped = clampAutoBudgetUsd(value, beta, autoBuy.enabled);
+    setBudgetNote(clamped.clamped ? "clamped" : null);
     setWeeklyEdit((prev) => {
       const live =
         prev != null && prev.owner === ownerBase58 && prev.rev === weeklyTick
@@ -195,8 +209,12 @@ export function SettingsView() {
       return {
         owner: ownerBase58,
         rev: weeklyTick,
-        weekly: value,
-        draft: live ? live.draft : hydratedWeekly.draft,
+        weekly: clamped.usd,
+        draft: clamped.clamped
+          ? betaMaxUsdLabel()
+          : live
+            ? live.draft
+            : hydratedWeekly.draft,
       };
     });
   }
@@ -392,10 +410,14 @@ export function SettingsView() {
     if (!parsed.ok) return;
     if (predca.pendingSignature != null || predca.pendingSignatureNow()) return;
     if (predca.status === "error") return;
-    writeWeeklyBudgetUsd(parsed.value, ownerBase58);
+    const betaNow = await refreshBeta();
+    const gate = gateSaveBudget(parsed.value, betaNow, autoBuy.enabled);
+    if (!gate.ok) return;
+    if (!parsed.ok) return;
+    writeWeeklyBudgetUsd(gate.amountUsd, ownerBase58);
     predca.clearMessages();
     if (!connected || !predca.mint || !predca.config) return;
-    await predca.setWeeklyBudget(parsed.value);
+    await predca.setWeeklyBudget(gate.amountUsd);
   }
 
   const budgetBtnLabel = predca.txPending
@@ -523,11 +545,17 @@ export function SettingsView() {
       ? presentAutoBuyError(autoBuy.message, t)
       : null;
 
+  const latestFee = autoBuy.fees.at(-1)?.feeUsd;
+  const bannerFee =
+    typeof latestFee === "number" && latestFee > 0 ? latestFee : null;
+  const enableAsk = gateEnableAuto(weekly, beta).action === "ask";
+
   return (
     <div className="mx-auto max-w-xl space-y-5">
       {predca.sessionCheckMsg ? (
         <TxNotice message={predca.sessionCheckMsg} tone="pending" />
       ) : null}
+      <BetaBanner feeUsd={bannerFee} />
       {predca.visibleUnresolvedTxs.slice(0, 2).map((rec) => (
         <TxNotice
           key={rec.signature}
@@ -652,14 +680,25 @@ export function SettingsView() {
                 onBlur={() => {
                   const parsed = parseWeeklyDraft(weeklyDraft);
                   if (!parsed.ok) return;
-                  if (ownerBase58) writeWeeklyBudgetUsd(parsed.value, ownerBase58);
-                  else writeWeeklyDraft(parsed.value);
+                  const next = clampAutoBudgetUsd(parsed.value, beta, autoBuy.enabled);
+                  if (ownerBase58) writeWeeklyBudgetUsd(next.usd, ownerBase58);
+                  else writeWeeklyDraft(next.usd);
                 }}
                 className="mono-num w-full rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2.5 text-base text-[#2dd4bf] outline-none focus:border-[#2dd4bf66]"
               />
               {weeklyParsed.ok ? null : (
                 <p className="text-xs text-[#fbbf24]">{t("settings.weeklyInvalid")}</p>
               )}
+              {autoBudgetOverCap(weekly, beta, autoBuy.enabled) ? (
+                <p className="text-xs text-[#fbbf24]">
+                  {t("beta.autoOver", { max: betaMaxUsdLabel() })}
+                </p>
+              ) : null}
+              {budgetNote === "clamped" ? (
+                <p className="text-xs text-[#fbbf24]">
+                  {t("beta.clamped", { max: betaMaxUsdLabel() })}
+                </p>
+              ) : null}
               <p className="text-xs text-[#8b95a8]">
                 {t("settings.weeklySplit", {
                   amount: formatGrouped(weekly / 3, { min: 2, max: 2 }),
@@ -805,31 +844,71 @@ export function SettingsView() {
                   })}
                 </p>
                 <div className="mt-5 flex flex-wrap justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAutoConfirmOpen(false)}
-                    className="rounded border border-[#1e2633] px-4 py-2 text-[10px] uppercase tracking-wider text-[#8b95a8] hover:text-[#e8eef5]"
-                  >
-                    {t("settings.autoWeeklyConfirmCancel")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={chainBusy}
-                    onClick={() => {
-                      if (
-                        predca.txPending ||
-                        predca.pendingSignature != null ||
-                        predca.pendingSignatureNow()
-                      ) {
-                        return;
-                      }
-                      setAutoConfirmOpen(false);
-                      void autoBuy.startCycle(weekly);
-                    }}
-                    className="rounded border border-[#2dd4bf66] bg-[#0c0e12] px-4 py-2 text-[10px] uppercase tracking-wider text-[#2dd4bf] hover:bg-[#2dd4bf11] disabled:opacity-40"
-                  >
-                    {t("settings.autoWeeklyConfirmOk")}
-                  </button>
+                  {enableAsk ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setAutoConfirmOpen(false)}
+                        className="rounded border border-[#1e2633] px-4 py-2 text-[10px] uppercase tracking-wider text-[#8b95a8] hover:text-[#e8eef5]"
+                      >
+                        {t("beta.enableKeep", { max: betaMaxUsdLabel() })}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={chainBusy}
+                        onClick={() => {
+                          if (
+                            predca.txPending ||
+                            predca.pendingSignature != null ||
+                            predca.pendingSignatureNow()
+                          ) {
+                            return;
+                          }
+                          const max = betaWeeklyBudgetMaxUsd();
+                          setWeeklyEdit({
+                            owner: ownerBase58,
+                            rev: weeklyTick,
+                            weekly: max,
+                            draft: betaMaxUsdLabel(),
+                          });
+                          setBudgetNote(null);
+                          setAutoConfirmOpen(false);
+                          void autoBuy.startCycle(max);
+                        }}
+                        className="rounded border border-[#2dd4bf66] bg-[#0c0e12] px-4 py-2 text-[10px] uppercase tracking-wider text-[#2dd4bf] hover:bg-[#2dd4bf11] disabled:opacity-40"
+                      >
+                        {t("beta.enableSet", { max: betaMaxUsdLabel() })}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setAutoConfirmOpen(false)}
+                        className="rounded border border-[#1e2633] px-4 py-2 text-[10px] uppercase tracking-wider text-[#8b95a8] hover:text-[#e8eef5]"
+                      >
+                        {t("settings.autoWeeklyConfirmCancel")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={chainBusy}
+                        onClick={() => {
+                          if (
+                            predca.txPending ||
+                            predca.pendingSignature != null ||
+                            predca.pendingSignatureNow()
+                          ) {
+                            return;
+                          }
+                          setAutoConfirmOpen(false);
+                          void autoBuy.startCycle(weekly);
+                        }}
+                        className="rounded border border-[#2dd4bf66] bg-[#0c0e12] px-4 py-2 text-[10px] uppercase tracking-wider text-[#2dd4bf] hover:bg-[#2dd4bf11] disabled:opacity-40"
+                      >
+                        {t("settings.autoWeeklyConfirmOk")}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

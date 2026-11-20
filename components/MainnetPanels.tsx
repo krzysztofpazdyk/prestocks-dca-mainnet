@@ -6,6 +6,7 @@ import { describeAutoRun } from "@/lib/auto-run-result";
 import { isMainnetCluster } from "@/lib/cluster";
 import { PRESTOCKS_URL } from "@/lib/disclosures";
 import { useAutoWeeklyBuy } from "@/lib/hooks/useAutoWeeklyBuy";
+import { useBeta } from "@/lib/hooks/useBeta";
 import { useIsClient } from "@/lib/hooks/useIsClient";
 import { executedBuyPriceUsd } from "@/lib/mainnet-card";
 import { openManualRetry } from "@/lib/mainnet-buy-guard";
@@ -26,6 +27,7 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
   const { t, locale } = useI18n();
   const { connection } = useConnection();
   const predca = usePredca();
+  const { beta } = useBeta();
   const preview = useSyncExternalStore(subscribeBuyPreview, getBuyPreview, () => null);
   const isClient = useIsClient();
   const riskRev = useSyncExternalStore(subscribeRiskAck, riskAckRevision, () => 0);
@@ -80,6 +82,7 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
     lastPass: auto.lastPass,
     locale: lang,
     nextAtMs: auto.nextAt,
+    beta,
   });
   const progress = snap && !autoView.partialHeadline ? progressLabel(snap, lang) : null;
   const retryOpen = openManualRetry(snap);
