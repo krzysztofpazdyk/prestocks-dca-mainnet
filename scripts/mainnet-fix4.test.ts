@@ -1,5 +1,5 @@
 /**
- * noir 6.0.2. One automatic attempt, no run window. Offline.
+ * noir 6.0.3. One automatic attempt, no run window. Offline.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -52,8 +52,8 @@ function pass(over: Partial<LastPass> = {}): LastPass {
   };
 }
 
-test("app version is 6.0.2", () => {
-  assert.equal(APP_VERSION, "6.0.2");
+test("app version is 6.0.3", () => {
+  assert.equal(APP_VERSION, "6.0.3");
 });
 
 test("lastPass accepts a good payload and drops bad fields", () => {

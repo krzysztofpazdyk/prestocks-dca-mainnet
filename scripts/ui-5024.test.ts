@@ -81,8 +81,8 @@ function walkSources(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-test("APP_VERSION stays 6.0.2", () => {
-  assert.equal(APP_VERSION, "6.0.2");
+test("APP_VERSION stays 6.0.3", () => {
+  assert.equal(APP_VERSION, "6.0.3");
 });
 
 test("the fee hint is shown in settings and on deposit only when the fee is on", () => {

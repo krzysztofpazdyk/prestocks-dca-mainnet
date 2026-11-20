@@ -32,14 +32,17 @@ import {
 } from "@/lib/account-mode";
 import { ZERO_SIGNATURE_HASH, retryCardBuy } from "@/lib/card-buy";
 import {
-  buildCloseInstructions,
   clearClosedOwnerState,
   closeAccounts,
-  closeTransaction,
   modeOfConfig,
-  planCloseTransaction,
   accountFeeRefundSol,
 } from "@/lib/close-account";
+import {
+  WithdrawUserError,
+  withdrawAllFlow,
+  readWithdrawSnapshot,
+  type WithdrawSnapshot,
+} from "@/lib/withdraw-all";
 import {
   entryFromCard,
   entryToRunRecord,
@@ -213,7 +216,6 @@ import {
   readVaultOrNull,
   formatTs,
   getProgram,
-  isMissingAccountError,
   isRunAlreadyExists,
   programId,
   resolveVaultBalanceForBuy,
@@ -514,6 +516,9 @@ function usePredcaImpl() {
     setError(msg);
   }
   const [okMsg, setOkMsg] = useState<string | null>(null);
+  const [withdrawQuote, setWithdrawQuote] = useState<WithdrawSnapshot | null>(
+    null,
+  );
   const [jupPrices, setJupPrices] = useState<JupPrices>(() => emptyJupPrices(0));
   const [pricesLoading, setPricesLoading] = useState(false);
   const [runPriceByIndex, setRunPriceByIndex] = useState<
@@ -1796,9 +1801,17 @@ function usePredcaImpl() {
         return settled === "error" ? null : result;
       }
       setOkMsg(success);
-      await refreshAfterTx(opts.kind, epoch);
+      try {
+        await refreshAfterTx(opts.kind, epoch);
+      } catch {
+        /* A confirmed tx stays a success even if the follow-up read fails. */
+      }
       return result;
     } catch (e) {
+      if (e instanceof WithdrawUserError) {
+        reportError(e.message);
+        return null;
+      }
       if (isAccountUpdatingError(e, legacyRef.current)) {
         accountUpdatingRef.current = true;
         setAccountUpdating(true);
@@ -1894,7 +1907,11 @@ function usePredcaImpl() {
         );
         return settled === "error" ? null : (signature as T);
       }
-      await refreshAfterTx(opts.kind, epoch);
+      try {
+        await refreshAfterTx(opts.kind, epoch);
+      } catch {
+        /* A confirmed tx stays a success even if the follow-up read fails. */
+      }
       if (vaultFollowEpoch.current !== epoch) return signature as T;
       reportError(null);
       setOkMsg(success);
@@ -2066,6 +2083,89 @@ function usePredcaImpl() {
     );
   }
 
+  async function sendWithdrawInstructions(
+    instructions: TransactionInstruction[],
+  ): Promise<string> {
+    if (!owner) throw new Error(shown("tx.err.connectWallet"));
+    return withOneStaleBlockhashRetry(isPrivy, async () => {
+      const blockhash = (await connection.getLatestBlockhash("confirmed"))
+        .blockhash;
+      const tx = transactionFromInstructions(instructions, owner, blockhash);
+      const sig = await sendTransaction(tx, connection, {
+        skipPreflight: false,
+        preflightCommitment: "confirmed",
+      });
+      await confirmSignatureByPolling(
+        async (signature) => {
+          const { value } = await connection.getSignatureStatuses([signature]);
+          const row = value[0];
+          if (!row) return [null];
+          return [
+            {
+              err: row.err,
+              confirmationStatus: row.confirmationStatus ?? null,
+            },
+          ];
+        },
+        sig,
+        {
+          readLogs: async (signature) => {
+            const landed = await connection.getTransaction(signature, {
+              maxSupportedTransactionVersion: 0,
+              commitment: "confirmed",
+            });
+            return landed?.meta?.logMessages ?? null;
+          },
+        },
+      );
+      return sig;
+    });
+  }
+
+  async function runWithdrawAll(opts: {
+    close: boolean;
+    amountRaw?: bigint;
+  }): Promise<{ signature: string; raw: bigint }> {
+    if (!program || !owner || !mint) {
+      throw new Error(
+        !mint
+          ? shown("tx.err.noUsdcMint", { mint: MOCK_USDC_MINT })
+          : shown("tx.err.connectWallet"),
+      );
+    }
+    const locale = getLocaleSnapshot();
+    const result = await withdrawAllFlow({
+      connection,
+      program,
+      owner,
+      usdcMint: mint,
+      close: opts.close,
+      amountRaw: opts.amountRaw,
+      locale,
+      getLatestBlockhash: async () =>
+        (await connection.getLatestBlockhash("confirmed")).blockhash,
+      send: sendWithdrawInstructions,
+      onRetry: (message) => {
+        setOkMsg(message);
+      },
+    });
+    return { signature: result.signature, raw: result.raw };
+  }
+
+  const refreshWithdrawQuote = useCallback(async (): Promise<WithdrawSnapshot | null> => {
+    if (!owner || !mint) {
+      setWithdrawQuote(null);
+      return null;
+    }
+    try {
+      const snap = await readWithdrawSnapshot(connection, owner, mint);
+      setWithdrawQuote(snap);
+      return snap;
+    } catch {
+      return null;
+    }
+  }, [owner, mint, connection]);
+
   async function withdrawUsdc(amountUsd: number) {
     if (!program || !owner || !mint) {
       reportError(
@@ -2093,23 +2193,56 @@ function usePredcaImpl() {
       reportError(shown("tx.err.withdrawPositive"));
       return null;
     }
-    const ownerUsdcAtaPk = ownerUsdcAta(owner, mint);
     const withdrawLocale = getLocaleSnapshot();
     return withTx(
-      () =>
-        withOneStaleBlockhashRetry(isPrivy, () =>
-          program.methods
-            .withdrawUsdc(raw)
-            .accounts({
-              usdcMint: mint,
-              ownerUsdc: ownerUsdcAtaPk,
-            })
-            .rpc(),
-        ),
+      async () => {
+        const result = await runWithdrawAll({
+          close: false,
+          amountRaw: BigInt(raw.toString()),
+        });
+        return result.signature;
+      },
       translate(withdrawLocale, "tx.ok.withdraw", {
         amount: txAmount(withdrawLocale, amountUsd),
       }),
       { kind: "withdraw", amountUsd },
+    );
+  }
+
+  async function withdrawAll(): Promise<string | null> {
+    if (!program || !owner || !mint) {
+      reportError(
+        !mint
+          ? shown("tx.err.noUsdcMint", { mint: MOCK_USDC_MINT })
+          : shown("tx.err.connectWallet"),
+      );
+      return null;
+    }
+    if (rpcError) {
+      reportError(rpcReadErrorMessage());
+      return null;
+    }
+    if (!config) {
+      reportError(shown("tx.err.predcaNotInit"));
+      return null;
+    }
+    if (accountUpdatingRef.current) {
+      reportError(null);
+      return null;
+    }
+    legacyRef.current = modeOfConfig(config) === "legacy";
+    const withdrawLocale = getLocaleSnapshot();
+    const previewUsd =
+      vaultUsdc != null && Number.isFinite(vaultUsdc) ? vaultUsdc : 0;
+    return withTx(
+      async () => {
+        const result = await runWithdrawAll({ close: false });
+        return result.signature;
+      },
+      translate(withdrawLocale, "tx.ok.withdraw", {
+        amount: txAmount(withdrawLocale, previewUsd),
+      }),
+      { kind: "withdraw", amountUsd: previewUsd },
     );
   }
 
@@ -2619,31 +2752,54 @@ function usePredcaImpl() {
     }
   }
 
-  async function sendCloseTx(
-    instructions: TransactionInstruction[],
-    blockhash: string,
-    feePayer: PublicKey,
-  ): Promise<string> {
-    const tx = closeTransaction(instructions, feePayer, blockhash);
-    const sig = await sendTransaction(tx, connection, {
-      skipPreflight: false,
-      preflightCommitment: "confirmed",
-    });
-    await confirmSignatureByPolling(
-      async (signature) => {
-        const { value } = await connection.getSignatureStatuses([signature]);
-        const row = value[0];
-        if (!row) return [null];
-        return [
-          {
-            err: row.err,
-            confirmationStatus: row.confirmationStatus ?? null,
-          },
-        ];
+  async function applyClosedAccount(ownerKey: PublicKey): Promise<void> {
+    const accounts = closeAccounts(ownerKey);
+    let gone = false;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        const left = await connection.getMultipleAccountsInfo([
+          accounts.userConfig,
+          accounts.vault,
+        ]);
+        gone = left.every((info) => info == null);
+      } catch {
+        gone = false;
+      }
+      if (gone) break;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    if (!gone) {
+      try {
+        await refresh();
+      } catch {
+        /* Post-close refresh must not replace the success toast. */
+      }
+      return;
+    }
+    const store = browserStorage();
+    if (store && "key" in store && "length" in store) {
+      clearClosedOwnerState(store as Storage, ownerKey.toBase58());
+    }
+    setEventEntries([]);
+    setSnapshotEntries([]);
+    setHistoryPage({ exhausted: true, oldest: null });
+    historyOwnerRef.current = null;
+    historyNewestRef.current = null;
+    closeMarksRef.current = [];
+    setCloseMarks([]);
+    accountUpdatingRef.current = false;
+    setAccountUpdating(false);
+    setAccountModeState("onboarding");
+    setWithdrawQuote(null);
+    publishRef.current({
+      snapshot: {
+        ...EMPTY_SNAPSHOT,
+        config: null,
+        configState: "missing",
+        runs: [],
       },
-      sig,
-    );
-    return sig;
+      prices: new Map(),
+    });
   }
 
   async function closeAccount(before?: () => Promise<void>): Promise<string | null> {
@@ -2664,79 +2820,25 @@ function usePredcaImpl() {
     } catch {
       /* Turning the purchase switch off must not block the close. */
     }
+    const closeLocale = getLocaleSnapshot();
+    const previewUsd =
+      vaultUsdc != null && Number.isFinite(vaultUsdc) ? vaultUsdc : 0;
+    const signature = await withTx(
+      async () => {
+        const result = await runWithdrawAll({ close: true });
+        return result.signature;
+      },
+      translate(closeLocale, "settings.closeTitle"),
+      { kind: "withdraw", amountUsd: previewUsd },
+    );
+    if (!signature) return null;
     try {
-      let vaultRaw = BigInt(0);
-      try {
-        const bal = await connection.getTokenAccountBalance(vaultPda(owner)[0]);
-        vaultRaw = BigInt(bal.value.amount);
-      } catch (e) {
-        if (!isMissingAccountError(e)) throw e;
-      }
-      const blockhash = (await connection.getLatestBlockhash("confirmed")).blockhash;
-      const instructions = await buildCloseInstructions(program, owner, mint, vaultRaw);
-      const planned = planCloseTransaction(instructions, owner, blockhash, vaultRaw);
-      let signature: string;
-      if (planned.plan === "two-step") {
-        signature = await sendCloseTx([instructions[0]], blockhash, owner);
-        const nextHash = (await connection.getLatestBlockhash("confirmed")).blockhash;
-        signature = await sendCloseTx(
-          [instructions[instructions.length - 1]],
-          nextHash,
-          owner,
-        );
-      } else {
-        signature = await sendCloseTx([...instructions], blockhash, owner);
-      }
-      const accounts = closeAccounts(owner);
-      let gone = false;
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const left = await connection.getMultipleAccountsInfo([
-          accounts.userConfig,
-          accounts.vault,
-        ]);
-        gone = left.every((info) => info == null);
-        if (gone) break;
-        await new Promise((resolve) => setTimeout(resolve, 400));
-      }
-      if (!gone) {
-        await refresh();
-        return signature;
-      }
-      const store = browserStorage();
-      if (store && "key" in store && "length" in store) {
-        clearClosedOwnerState(store as Storage, owner.toBase58());
-      }
-      setEventEntries([]);
-      setSnapshotEntries([]);
-      setHistoryPage({ exhausted: true, oldest: null });
-      historyOwnerRef.current = null;
-      historyNewestRef.current = null;
-      closeMarksRef.current = [];
-      setCloseMarks([]);
-      accountUpdatingRef.current = false;
-      setAccountUpdating(false);
-      setAccountModeState("onboarding");
-      publishRef.current({
-        snapshot: {
-          ...EMPTY_SNAPSHOT,
-          config: null,
-          configState: "missing",
-          runs: [],
-        },
-        prices: new Map(),
-      });
-      setOkMsg(translate(getLocaleSnapshot(), "settings.closeTitle"));
-      return signature;
-    } catch (e) {
-      if (isAccountUpdatingError(e, legacyRef.current)) {
-        accountUpdatingRef.current = true;
-        setAccountUpdating(true);
-        reportError(null);
-        return null;
-      }
-      reportError(parseAnchorError(e));
-      return null;
+      await applyClosedAccount(owner);
+    } catch {
+      /* Clearing local state must not replace the success toast. */
     }
+    setOkMsg(translate(getLocaleSnapshot(), "settings.closeTitle"));
+    return signature;
   }
 
   async function signOwnerTxs(txs: VersionedTransaction[]): Promise<VersionedTransaction[]> {
@@ -3084,6 +3186,9 @@ function usePredcaImpl() {
     refresh,
     depositUsdc,
     withdrawUsdc,
+    withdrawAll,
+    withdrawQuote,
+    refreshWithdrawQuote,
     setWeeklyBudget,
     simulateBuy,
     signMainnetBuy,

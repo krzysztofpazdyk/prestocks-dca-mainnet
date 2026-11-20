@@ -50,6 +50,11 @@ import { usePredca } from "@/lib/hooks/usePredca";
 import { leaveManualBuy, tryEnterManualBuy } from "@/lib/manual-buy-guard";
 import { isOnChainSignatureReject } from "@/lib/vault-follow-up";
 import { depositUi, withdrawUi } from "@/lib/predca-status";
+import { closeAccountUi } from "@/lib/close-account";
+import {
+  requiredSolLamports,
+  solNeedMessage,
+} from "@/lib/withdraw-all";
 import {
   clearDepositFlight,
   depositFlightStorage,
@@ -175,6 +180,13 @@ export function OverviewView() {
   const [depositSending, setDepositSending] = useState(false);
   const [depositNote, setDepositNote] = useState<string | null>(null);
   const [withdrawAmt, setWithdrawAmt] = useState(10);
+  const [closeWithdrawOpen, setCloseWithdrawOpen] = useState(false);
+  const [closeRefund, setCloseRefund] = useState<number | null>(null);
+  const [closeBusy, setCloseBusy] = useState(false);
+  const [withdrawDupKind, setWithdrawDupKind] = useState<"partial" | "all">(
+    "partial",
+  );
+  const withdrawDupKindRef = useRef<"partial" | "all">("partial");
   const [generated, setGenerated] = useState<RankView | null>(null);
   const sessionSnap = useSyncExternalStore(
     subscribeRankSession,
@@ -187,6 +199,17 @@ export function OverviewView() {
   useEffect(() => {
     adoptWeeklyDraftForOwner(ownerBase58);
   }, [ownerBase58]);
+  const refreshWithdrawQuote = predca.refreshWithdrawQuote;
+  useEffect(() => {
+    if (!ownerBase58) return;
+    void refreshWithdrawQuote();
+  }, [
+    ownerBase58,
+    predca.vaultUsdc,
+    predca.solBalance,
+    predca.ownerUsdc,
+    refreshWithdrawQuote,
+  ]);
   const [rankBusy, setRankBusy] = useState(false);
   const [rankError, setRankError] = useState<string | null>(null);
   const [rankBlocked, setRankBlocked] = useState(false);
@@ -503,6 +526,10 @@ export function OverviewView() {
   }
 
   async function submitWithdraw(acknowledged = false) {
+    if (withdrawDupKindRef.current === "all") {
+      await submitWithdrawAll(acknowledged);
+      return;
+    }
     if (withdrawPresentation !== "enabled") return;
     if (predca.pendingSignatureNow()) return;
     if (!tryEnterDupCheck(dupCheckRef)) return;
@@ -510,8 +537,27 @@ export function OverviewView() {
     try {
       const amt =
         vaultUsdcCap != null ? Math.min(withdrawAmt, vaultUsdcCap) : withdrawAmt;
+      withdrawDupKindRef.current = "partial";
+      setWithdrawDupKind("partial");
       if (!(await allowDuplicate("withdraw", amt, acknowledged))) return;
       await predca.withdrawUsdc(amt);
+    } finally {
+      leaveDupCheck(dupCheckRef);
+      setDupChecking(false);
+    }
+  }
+
+  async function submitWithdrawAll(acknowledged = false) {
+    if (withdrawPresentation !== "enabled") return;
+    if (predca.pendingSignatureNow()) return;
+    if (!tryEnterDupCheck(dupCheckRef)) return;
+    setDupChecking(true);
+    try {
+      const amt = vaultUsdcCap != null ? vaultUsdcCap : 0;
+      withdrawDupKindRef.current = "all";
+      setWithdrawDupKind("all");
+      if (!(await allowDuplicate("withdraw", amt, acknowledged))) return;
+      await predca.withdrawAll();
     } finally {
       leaveDupCheck(dupCheckRef);
       setDupChecking(false);
@@ -758,6 +804,29 @@ export function OverviewView() {
     withdrawOverCap ||
     withdrawPresentation === "disabled";
   const showWithdraw = withdrawPresentation !== "hidden";
+  const closeUi = closeAccountUi({
+    mode: predca.accountMode,
+    accountUpdating: predca.accountUpdating,
+    connected,
+  });
+  const vaultIsEmpty = vaultUsdcCap != null && vaultUsdcCap <= 0;
+  const withdrawQuote = predca.withdrawQuote;
+  const withdrawRequired = withdrawQuote
+    ? requiredSolLamports(withdrawQuote, { needsAta: !vaultIsEmpty })
+    : null;
+  const solTooLow =
+    withdrawQuote != null &&
+    withdrawRequired != null &&
+    withdrawQuote.solLamports < withdrawRequired.totalLamports;
+  const withdrawBusy =
+    predca.accountUpdating ||
+    sigUnresolved ||
+    predca.txPending ||
+    dupChecking ||
+    predca.rechecking ||
+    withdrawPresentation === "disabled";
+  const withdrawAllDisabled = withdrawBusy || vaultIsEmpty || solTooLow;
+  const withdrawCloseDisabled = withdrawBusy || !closeUi.enabled || solTooLow;
   const restored =
     generated || rankBlocked
       ? null
@@ -1147,6 +1216,8 @@ export function OverviewView() {
                   type="button"
                   disabled={withdrawDisabled}
                   onClick={() => {
+                    withdrawDupKindRef.current = "partial";
+                    setWithdrawDupKind("partial");
                     void submitWithdraw(false);
                   }}
                   className="rounded border border-[#a78bfa44] bg-[#0c0e12] px-3 py-1.5 text-[10px] uppercase tracking-wider text-[#a78bfa] hover:bg-[#a78bfa11] disabled:opacity-40"
@@ -1161,12 +1232,97 @@ export function OverviewView() {
               ) : null}
               {dupNotice(
                 "withdraw",
-                vaultUsdcCap != null ? Math.min(withdrawAmt, vaultUsdcCap) : withdrawAmt,
+                withdrawDupKind === "all"
+                  ? (vaultUsdcCap ?? 0)
+                  : vaultUsdcCap != null
+                    ? Math.min(withdrawAmt, vaultUsdcCap)
+                    : withdrawAmt,
               )}
               {dupInfoNotice(
                 "withdraw",
-                vaultUsdcCap != null ? Math.min(withdrawAmt, vaultUsdcCap) : withdrawAmt,
+                withdrawDupKind === "all"
+                  ? (vaultUsdcCap ?? 0)
+                  : vaultUsdcCap != null
+                    ? Math.min(withdrawAmt, vaultUsdcCap)
+                    : withdrawAmt,
               )}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={withdrawAllDisabled}
+                  title={
+                    vaultIsEmpty ? t("predca.withdrawEmptyHint") : undefined
+                  }
+                  onClick={() => {
+                    void submitWithdrawAll(false);
+                  }}
+                  className="rounded border border-[#a78bfa66] bg-[#a78bfa14] px-3 py-1.5 text-[10px] uppercase tracking-wider text-[#c4b5fd] hover:bg-[#a78bfa22] disabled:opacity-40"
+                >
+                  {t("predca.withdrawAll")}
+                </button>
+                {closeUi.visible ? (
+                  <button
+                    type="button"
+                    disabled={withdrawCloseDisabled || closeBusy}
+                    onClick={() => {
+                      setCloseWithdrawOpen(true);
+                      setCloseRefund(null);
+                      void predca.readCloseRefundSol().then((amount) => {
+                        if (Number.isFinite(amount)) setCloseRefund(amount);
+                      });
+                    }}
+                    className="rounded border border-[#f8717166] bg-[#0c0e12] px-3 py-1.5 text-[10px] uppercase tracking-wider text-[#fca5a5] hover:bg-[#f8717111] disabled:opacity-40"
+                  >
+                    {t("predca.withdrawAllClose")}
+                  </button>
+                ) : null}
+              </div>
+              {vaultUsdcCap != null ? (
+                <p className="mt-2 text-[10px] text-[#8b95a8]">
+                  {t("predca.withdrawAllPreview", {
+                    amount: formatGrouped(vaultUsdcCap, { min: 2, max: 6 }),
+                  })}
+                </p>
+              ) : null}
+              {vaultIsEmpty ? (
+                <p className="mt-1 text-[10px] text-[#8b95a8]">
+                  {t("predca.withdrawEmptyHint")}
+                </p>
+              ) : null}
+              {withdrawQuote && withdrawRequired ? (
+                <p
+                  className={`mt-2 text-[10px] leading-relaxed ${
+                    solTooLow ? "text-[#fbbf24]" : "text-[#8b95a8]"
+                  }`}
+                >
+                  {solTooLow
+                    ? t("predca.withdrawSolLow", {
+                        need: formatGrouped(
+                          withdrawRequired.totalLamports / 1_000_000_000,
+                          { min: 0, max: 9 },
+                        ),
+                        have: formatGrouped(
+                          withdrawQuote.solLamports / 1_000_000_000,
+                          { min: 0, max: 9 },
+                        ),
+                        fee: formatGrouped(
+                          withdrawRequired.feeLamports / 1_000_000_000,
+                          { min: 0, max: 9 },
+                        ),
+                        ata: formatGrouped(
+                          withdrawQuote.ataRentLamports / 1_000_000_000,
+                          { min: 0, max: 9 },
+                        ),
+                      })
+                    : solNeedMessage(locale, withdrawRequired, withdrawQuote)}
+                </p>
+              ) : null}
+              <p className="mt-2 text-[10px] leading-relaxed text-[#8b95a8]">
+                {t("predca.withdrawPrestocksNote")}
+              </p>
+              {closeUi.hintKey ? (
+                <p className="mt-2 text-[10px] text-[#fbbf24]">{t(closeUi.hintKey)}</p>
+              ) : null}
             </div>
           )}
         </div>
@@ -1199,6 +1355,73 @@ export function OverviewView() {
             )}
           </div>
         )}
+
+        {closeWithdrawOpen ? (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c0e12cc] px-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="withdraw-close-account-title"
+            onClick={() => {
+              if (!closeBusy) setCloseWithdrawOpen(false);
+            }}
+          >
+            <div
+              className="w-full max-w-md rounded-lg border border-[#f8717144] bg-[#141820] p-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2
+                id="withdraw-close-account-title"
+                className="text-sm font-semibold text-[#e8eef5]"
+              >
+                {t("predca.withdrawAllClose")}
+              </h2>
+              <p className="mt-3 text-sm leading-relaxed text-[#c5cedb]">
+                {t("settings.closeBody")}
+              </p>
+              <p className="mt-2 text-sm leading-relaxed text-[#c5cedb]">
+                {t("settings.closeTokensStay")}
+              </p>
+              <p className="mt-3 text-sm text-[#e8eef5]">
+                {t("settings.closeRefund", {
+                  amount:
+                    closeRefund == null
+                      ? "…"
+                      : formatGrouped(closeRefund, { min: 0, max: 8 }),
+                })}
+              </p>
+              {predca.error ? (
+                <p className="mt-3 text-xs text-[#fca5a5]">{predca.error}</p>
+              ) : null}
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={closeBusy}
+                  onClick={() => setCloseWithdrawOpen(false)}
+                  className="rounded border border-[#1e2633] px-4 py-2 text-[10px] uppercase tracking-wider text-[#8b95a8] hover:text-[#e8eef5] disabled:opacity-40"
+                >
+                  {t("settings.closeCancel")}
+                </button>
+                <button
+                  type="button"
+                  disabled={closeBusy || withdrawCloseDisabled}
+                  onClick={() => {
+                    setCloseBusy(true);
+                    void predca
+                      .closeAccount(() => autoBuy.disableQuietly())
+                      .then((sig) => {
+                        setCloseBusy(false);
+                        if (sig) setCloseWithdrawOpen(false);
+                      });
+                  }}
+                  className="rounded border border-[#f8717166] bg-[#0c0e12] px-4 py-2 text-[10px] uppercase tracking-wider text-[#fca5a5] hover:bg-[#f8717111] disabled:opacity-40"
+                >
+                  {t("settings.closeConfirm")}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         <PrivySignWaitNotice className="mt-3" />
         {predca.sessionCheckMsg ? (
