@@ -1,5 +1,5 @@
 /**
- * noir 6.0.2 manual buy. Offline. Fetch and RPC are mocked.
+ * noir 6.0.3 manual buy. Offline. Fetch and RPC are mocked.
  * No devnet or mainnet transaction is sent.
  */
 import assert from "node:assert/strict";

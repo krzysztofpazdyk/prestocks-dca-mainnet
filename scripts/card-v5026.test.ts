@@ -632,10 +632,11 @@ test("close_user withdraws a full vault, closes an empty one, and legacy stays d
   assert.equal(storage.getItem(scopedLsKey(LS_WEEKLY_BUDGET, ownerKey)), null);
 
   const hook = readFileSync(new URL("../lib/hooks/usePredca.ts", import.meta.url), "utf8");
-  const closeAt = hook.indexOf("async function closeAccount");
-  const closeFn = hook.slice(closeAt, hook.indexOf("return {", closeAt));
+  const closeAt = hook.indexOf("async function applyClosedAccount");
+  const closeFn = hook.slice(closeAt, hook.indexOf("async function signOwnerTxs", closeAt));
   assert.match(closeFn, /configState: "missing"/);
-  assert.match(closeFn, /planned\.plan === "two-step"/);
+  assert.match(closeFn, /runWithdrawAll\(\{ close: true \}\)/);
+  assert.doesNotMatch(closeFn, /planned\.plan === "two-step"/);
   assert.match(closeFn, /clearClosedOwnerState/);
   const previousStorage = (globalThis as { localStorage?: Storage }).localStorage;
   (globalThis as { localStorage?: Storage }).localStorage = storage;
@@ -679,7 +680,7 @@ test("owner_ata_missing is not a waiting state and does not add a wallet-prep ca
   assert.equal(overview.includes("Przygotuj portfel"), false);
   assert.equal(settings.includes("Przygotuj portfel"), false);
   assert.match(overview, /account\.updating/);
-  assert.equal(APP_VERSION, "6.0.2");
+  assert.equal(APP_VERSION, "6.0.3");
 });
 
 test("receipt snapshot skips a placeholder, a bad sha, and an unknown version", async () => {

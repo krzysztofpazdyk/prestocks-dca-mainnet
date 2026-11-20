@@ -98,6 +98,21 @@ const pl: Dict = {
   "deposit.feeHint":
     "Opłata za zakup = rzeczywisty koszt sieci Solana, zwykle poniżej 0,01 USD, maks. 0,10 USD.",
   "predca.withdraw": "Wypłać",
+  "predca.withdrawAll": "Wypłać wszystko",
+  "predca.withdrawAllClose": "Wypłać i zamknij konto",
+  "predca.withdrawAllPreview": "≈ {amount} USDC",
+  "predca.withdrawSolNeed":
+    "Do podpisu potrzeba ok. {need} SOL (opłata sieciowa ≈ {fee} SOL + ≈ {ata} SOL na konto USDC, jeśli go nie masz)",
+  "predca.withdrawSolLow":
+    "Za mało SOL: potrzeba {need} SOL, masz {have} SOL (≈ {fee} SOL opłaty + ≈ {ata} SOL na założenie konta USDC, jeśli go nie masz)",
+  "predca.withdrawPrestocksNote":
+    "Tokeny PreStocks są już w Twoim portfelu — nie ma ich w vault. Wypłata dotyczy tylko USDC.",
+  "predca.withdrawEmptyHint": "Vault jest pusty",
+  "predca.withdrawBalanceChanged":
+    "Saldo vaulta zmieniło się w trakcie — wczytałem je ponownie i próbuję jeszcze raz; potwierdź w portfelu",
+  "predca.withdrawBalanceRace":
+    "Saldo zmienia się zbyt szybko — spróbuj ponownie za chwilę",
+  "predca.withdrawRunInProgress": "Trwa zakup — spróbuj za chwilę",
   "predca.rpcActionHint": "Nieaktywne — brak połączenia z RPC. Kliknij Odśwież.",
   "predca.hintNoAta":
     "Brak USDC w portfelu — pobierz je z faucetu przed wpłatą.",
@@ -672,6 +687,21 @@ const en: Dict = {
   "deposit.feeHint":
     "Purchase fee = the actual Solana network cost, usually under 0.01 USD, max 0.10 USD.",
   "predca.withdraw": "Withdraw",
+  "predca.withdrawAll": "Withdraw all",
+  "predca.withdrawAllClose": "Withdraw and close account",
+  "predca.withdrawAllPreview": "≈ {amount} USDC",
+  "predca.withdrawSolNeed":
+    "Signing needs about {need} SOL (network fee ≈ {fee} SOL + ≈ {ata} SOL for a USDC account, if you do not have one)",
+  "predca.withdrawSolLow":
+    "Not enough SOL: need {need} SOL, you have {have} SOL (≈ {fee} SOL fee + ≈ {ata} SOL to create a USDC account, if you do not have one)",
+  "predca.withdrawPrestocksNote":
+    "PreStocks tokens are already in your wallet — they are not in the vault. Withdrawal is USDC only.",
+  "predca.withdrawEmptyHint": "The vault is empty",
+  "predca.withdrawBalanceChanged":
+    "The vault balance changed while this was in flight — I re-read it and am trying once more; confirm in the wallet",
+  "predca.withdrawBalanceRace":
+    "The balance is changing too quickly — try again in a moment",
+  "predca.withdrawRunInProgress": "A purchase is in progress — try again in a moment",
   "predca.rpcActionHint": "Inactive — no RPC connection. Click Refresh.",
   "predca.hintNoAta":
     "No USDC in the wallet — get some from the faucet before you deposit.",
