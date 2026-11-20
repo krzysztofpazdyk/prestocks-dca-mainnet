@@ -130,6 +130,11 @@ export type OwnerBuyDeps = {
   confirm?: (signature: string) => Promise<{ err: unknown }>;
   /** `buy` opens a new run. `retry` continues the open manual run. */
   mode?: "buy" | "retry";
+  /**
+   * USDC base units for each leg. Independent of the weekly budget.
+   * Omitted keeps the older budget/3 plan so existing callers stay valid.
+   */
+  manualLegRaw?: bigint;
   onPreview?: (lines: BuyPreviewLine[], info?: BuyPreviewInfo) => void;
   cuPriceMicroLamports?: number;
   quoteMaxAgeMs?: number;
@@ -292,8 +297,8 @@ export async function previewOwnerBuy(deps: OwnerBuyDeps): Promise<OwnerBuyResul
 
   const plan =
     (deps.mode ?? "buy") === "retry"
-      ? planManualRetry(deps.card)
-      : planManualBuy(deps.card, deps.requestedMints);
+      ? planManualRetry(deps.card, deps.manualLegRaw)
+      : planManualBuy(deps.card, deps.requestedMints, deps.manualLegRaw);
   if (!plan) {
     return empty(
       locale === "en" ? "There is no open purchase to finish." : "Nie ma otwartego zakupu do dokończenia.",
@@ -609,6 +614,7 @@ function makeLoader(
         cuLimit: PLACEHOLDER_CU,
         cuPriceMicroLamports: deps.cuPriceMicroLamports ?? DEFAULT_CU_PRICE,
         outputMint: mint,
+        amount: plan.usdcRaw,
       };
       if (!missingAta) {
         try {
@@ -678,6 +684,7 @@ function makeLoader(
         cuPriceMicroLamports: deps.cuPriceMicroLamports ?? DEFAULT_CU_PRICE,
         createAta: missingAta,
         outputMint: mint,
+        amount: plan.usdcRaw,
       });
     }
     return {

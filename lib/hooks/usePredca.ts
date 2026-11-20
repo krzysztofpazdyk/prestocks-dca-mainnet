@@ -194,7 +194,18 @@ import {
   type DecodedRunPrice,
   type RunPricePresence,
 } from "@/lib/run-price";
-import type { Holding } from "@/lib/mock-data";
+import { DEFAULT_SETTINGS, type Holding } from "@/lib/mock-data";
+import {
+  readAutoWeeklyBuy,
+  readManualBuyTotalUsd,
+  readWeeklyBudgetUsd,
+} from "@/lib/auto-weekly-buy";
+import {
+  betaMaxUsdLabel,
+  gateSaveBudget,
+  manualLegRaw,
+  readBeta,
+} from "@/lib/beta-limits";
 import {
   allMockMints,
   holdingColor,
@@ -2271,6 +2282,14 @@ function usePredcaImpl() {
       reportError(shown("tx.err.budgetPositive"));
       return null;
     }
+    // The program rejects a keeper run above the beta cap. Refuse the
+    // transaction. Do not rewrite the stored amount.
+    const beta = await readBeta(connection, { fresh: true });
+    const autoOn = readAutoWeeklyBuy(owner.toBase58());
+    if (!gateSaveBudget(weeklyBudgetUsd, beta, autoOn).ok) {
+      reportError(shown("beta.autoOver", { max: betaMaxUsdLabel() }));
+      return null;
+    }
     return withTx(
       () =>
         withOneStaleBlockhashRetry(isPrivy, () =>
@@ -2916,6 +2935,7 @@ function usePredcaImpl() {
     ataExists: Record<string, boolean>,
     ataRent: number,
     mode: "buy" | "retry",
+    manualLeg?: bigint,
   ) {
     const maps = quoteMaps(mints);
     const [configPda] = PublicKey.findProgramAddressSync([Buffer.from("config")], programId());
@@ -2933,6 +2953,7 @@ function usePredcaImpl() {
       usdPrices: maps.usdPrices,
       ataExists,
       ataRentLamports: ataRent,
+      manualLegRaw: manualLeg,
       blockhash: async () => (await connection.getLatestBlockhash("confirmed")).blockhash,
       simulate: async (tx: VersionedTransaction, simConfig: { sigVerify: false; replaceRecentBlockhash: true }) => {
         const sim = await connection.simulateTransaction(tx, simConfig);
@@ -2985,6 +3006,27 @@ function usePredcaImpl() {
       reportError(shown("tx.err.connectWallet"));
       return null;
     }
+    // Manual amount is independent of the automaton budget. This path does
+    // not sync that budget, does not read the mode flag, and has no interval.
+    const ownerKey = owner.toBase58();
+    const totalUsd = readManualBuyTotalUsd(
+      ownerKey,
+      readWeeklyBudgetUsd(DEFAULT_SETTINGS.weeklyAmountUsd, ownerKey),
+    );
+    const leg = manualLegRaw(totalUsd);
+    if (leg <= BigInt(0)) {
+      reportError(shown("beta.manualZero"));
+      return null;
+    }
+    if (vaultUsdc == null || !Number.isFinite(vaultUsdc) || vaultUsdc < totalUsd) {
+      reportError(
+        shown("msg.vaultLowOnChain", {
+          have: formatDollars(vaultUsdc ?? 0),
+          need: formatDollars(totalUsd),
+        }),
+      );
+      return null;
+    }
     const fresh = await fetchUserConfig(program, owner);
     const weekly = BigInt(fresh?.weeklyBudgetUsdc.toString() ?? "0");
     const snap = runSnapOf(fresh?.mainnet, weekly);
@@ -3015,7 +3057,7 @@ function usePredcaImpl() {
     // A missing token account is created in the buy transaction. No warning, no extra step.
     const ataRent = 0;
     const result = await previewOwnerBuy(
-      ownerBuyDeps(lang, snap, gate.mints, ataExists, ataRent, mode),
+      ownerBuyDeps(lang, snap, gate.mints, ataExists, ataRent, mode, leg),
     );
     if (!result.prepared || result.prepared.legs.length === 0) {
       pendingMainnetRef.current = null;

@@ -268,6 +268,51 @@
       ]
     },
     {
+      "name": "end_beta",
+      "docs": [
+        "Authority ends beta. One way: nothing in this program sets `beta` again."
+      ],
+      "discriminator": [
+        7,
+        114,
+        33,
+        172,
+        76,
+        192,
+        47,
+        49
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "init_fee_config",
       "discriminator": [
         212,
@@ -737,7 +782,8 @@
       "name": "owner_buy_leg",
       "docs": [
         "Owner-signed leg. The owner is the only signer and the fee payer.",
-        "No service fee and no 7-day cooldown."
+        "`amount` is USDC base units for this leg. No service fee, no interval, no beta cap.",
+        "Does not read or write `weekly_budget_usdc` or `last_run_ts`."
       ],
       "discriminator": [
         234,
@@ -837,6 +883,10 @@
               3
             ]
           }
+        },
+        {
+          "name": "amount",
+          "type": "u64"
         },
         {
           "name": "quoted_out",
@@ -1364,7 +1414,7 @@
     {
       "code": 6005,
       "name": "TooSoon",
-      "msg": "Too soon: wait 7 days since last keeper run"
+      "msg": "Too soon: wait for the minimum interval since the last run"
     },
     {
       "code": 6006,
@@ -1460,6 +1510,16 @@
       "code": 6024,
       "name": "RentInvalid",
       "msg": "Owner ATA rent reimbursement is invalid"
+    },
+    {
+      "code": 6025,
+      "name": "BetaAlreadyEnded",
+      "msg": "Beta mode already ended"
+    },
+    {
+      "code": 6026,
+      "name": "BetaLimit",
+      "msg": "Beta limit: at most 1 USDC per token per buy"
     }
   ],
   "types": [
@@ -1573,6 +1633,14 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "beta",
+            "docs": [
+              "Keeper limits. True at `initialize_config`. `end_beta` clears it.",
+              "No instruction sets it back. Offset 76 in the account (after the discriminator)."
+            ],
+            "type": "bool"
           }
         ]
       }

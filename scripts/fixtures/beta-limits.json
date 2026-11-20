@@ -1,0 +1,5 @@
+{
+  "betaMinIntervalSecs": 3600,
+  "betaMaxUsdcPerToken": 1000000,
+  "fullMinIntervalSecs": 604800
+}

@@ -36,16 +36,32 @@ import {
   type Holding,
 } from "@/lib/mock-data";
 import { purchaseDisabledReasonKey } from "@/lib/purchase-reason";
-import { readWeeklyBudgetUsd } from "@/lib/auto-weekly-buy";
+import {
+  readStoredManualBuyUsd,
+  readWeeklyBudgetUsd,
+  manualBuyRevision,
+  manualBuyServerRevision,
+  subscribeManualBuy,
+  writeManualBuyUsd,
+} from "@/lib/auto-weekly-buy";
+import {
+  autoBudgetOverCap,
+  betaMaxUsdLabel,
+  manualLegRaw,
+  manualLegUsd,
+  parseManualTotalUsd,
+} from "@/lib/beta-limits";
+import { BetaBanner } from "@/components/BetaBanner";
+import { useBeta } from "@/lib/hooks/useBeta";
+import { formatWeeklyDraft } from "@/lib/settings-weekly";
 import {
   adoptWeeklyDraftForOwner,
   budgetsDiffer,
-  needsBudgetConfirm,
   subscribeWeeklyBudget,
-  WEEKLY_BUDGET_EPS,
   weeklyBudgetRevision,
   weeklyBudgetServerRevision,
 } from "@/lib/weekly-budget";
+import { useIsClient } from "@/lib/hooks/useIsClient";
 import { usePredca } from "@/lib/hooks/usePredca";
 import { leaveManualBuy, tryEnterManualBuy } from "@/lib/manual-buy-guard";
 import { isOnChainSignatureReject } from "@/lib/vault-follow-up";
@@ -117,9 +133,7 @@ function top3TitleFromRank(result: RankResult): string {
   return "Top-3 · ranking";
 }
 
-const BUDGET_EPS = WEEKLY_BUDGET_EPS;
-
-/** Intended buy amount: Settings LS is SoT; on-chain is synced before Manual Buy. */
+/** Automaton budget shown on the card and used for the first deposit. */
 function resolvePurchaseAmount(
   onChainWeeklyUsd: number | null,
   owner?: string | null,
@@ -173,8 +187,10 @@ function rankView(result: RankResult): RankView {
 export function OverviewView() {
   const { connected, publicKey } = useWallet();
   const ownerBase58 = publicKey?.toBase58() ?? null;
+  const isClient = useIsClient();
   const predca = usePredca();
   const autoBuy = useAutoWeeklyBuy();
+  const { beta } = useBeta();
   const { locale, t } = useI18n();
   const [depositAmt, setDepositAmt] = useState(500);
   const [depositSending, setDepositSending] = useState(false);
@@ -233,7 +249,7 @@ export function OverviewView() {
     setPurchaseNotice({ ...notice, expectMsg: anchor });
   }
   const [buyPreview, setBuyPreview] = useState<string | null>(null);
-  /** Sync lock across setWeeklyBudget and simulateBuy. A second Kup returns immediately. */
+  /** Sync lock across the manual buy. A second Kup returns immediately. */
   const buyInFlightRef = useRef(false);
   const [buyInFlight, setBuyInFlight] = useState(false);
   const sawPendingSig = useRef(false);
@@ -247,12 +263,10 @@ export function OverviewView() {
     kind: "deposit" | "withdraw" | "buy";
     amount: number;
   } | null>(null);
-  const [budgetPrompt, setBudgetPrompt] = useState<{
-    from: number;
-    to: number;
+  const [manualDraft, setManualDraft] = useState<{
+    owner: string | null;
+    text: string;
   } | null>(null);
-  /** Last on-chain change the user already confirmed, so a dup retry does not ask again. */
-  const budgetConfirmedPair = useRef<{ ls: number; chain: number } | null>(null);
   const [priceNow, setPriceNow] = useState(UI_CLOCK_AT);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const sigUnresolved = predca.pendingSignature != null;
@@ -373,6 +387,23 @@ export function OverviewView() {
     weeklyRev < 0 ? null : ownerBase58,
   );
   const purchaseAmount = resolvePurchaseAmount(predca.weeklyBudgetUsd, ownerBase58);
+  const manualRev = useSyncExternalStore(
+    subscribeManualBuy,
+    manualBuyRevision,
+    manualBuyServerRevision,
+  );
+  // Server and hydration stay on the weekly fallback. The stored manual
+  // total is read only after mount, so the first paint matches the server.
+  const manualStored = isClient
+    ? readStoredManualBuyUsd(manualRev < 0 ? null : ownerBase58)
+    : null;
+  const draftOwned =
+    manualDraft != null && manualDraft.owner === ownerBase58 ? manualDraft.text : null;
+  const draftParsed = draftOwned != null ? parseManualTotalUsd(draftOwned) : undefined;
+  const manualBuyUsd =
+    draftOwned == null ? (manualStored ?? purchaseAmount) : (draftParsed ?? 0);
+  const manualText =
+    draftOwned ?? formatWeeklyDraft(Number.isFinite(manualBuyUsd) ? manualBuyUsd : 0);
   const budgetDirty = budgetsDiffer(lsWeekly, predca.weeklyBudgetUsd);
   const onChainReady = predca.status === "ready";
   const onChainVaultUsdc =
@@ -609,42 +640,19 @@ export function OverviewView() {
     );
   }
 
-  function acceptBudgetAndBuy() {
-    const prompt = budgetPrompt;
-    if (!prompt) return;
-    budgetConfirmedPair.current = { ls: prompt.to, chain: prompt.from };
-    setBudgetPrompt(null);
-    void handlePurchase(false, true);
-  }
-
-  async function handlePurchase(acknowledged = false, budgetConfirmed = false) {
+  async function handlePurchase(acknowledged = false) {
     if (!connected) return;
-    const lsAmountNow = readWeeklyBudgetUsd(
-      DEFAULT_SETTINGS.weeklyAmountUsd,
-      ownerBase58,
-    );
-    const chainNow = predca.weeklyBudgetUsd;
-    const remembered = budgetConfirmedPair.current;
-    const alreadyConfirmed =
-      budgetConfirmed ||
-      (remembered != null &&
-        chainNow != null &&
-        Math.abs(remembered.ls - lsAmountNow) <= BUDGET_EPS &&
-        Math.abs(remembered.chain - chainNow) <= BUDGET_EPS);
-    if (
-      onChainReady &&
-      chainNow != null &&
-      needsBudgetConfirm(lsAmountNow, chainNow, alreadyConfirmed)
-    ) {
-      setBudgetPrompt({ from: chainNow, to: lsAmountNow });
+    const totalUsd = manualBuyUsd;
+    if (manualLegRaw(totalUsd) <= BigInt(0)) {
+      setPurchaseTone("fail");
+      showPurchase({ key: "beta.manualZero" });
       return;
     }
     if (!tryEnterDupCheck(dupCheckRef)) return;
     setDupChecking(true);
     let allowed = false;
     try {
-      const intendedPreview = resolvePurchaseAmount(predca.weeklyBudgetUsd, ownerBase58);
-      allowed = await allowDuplicate("buy", intendedPreview, acknowledged);
+      allowed = await allowDuplicate("buy", totalUsd, acknowledged);
     } finally {
       leaveDupCheck(dupCheckRef);
       setDupChecking(false);
@@ -693,48 +701,22 @@ export function OverviewView() {
           return;
         }
       }
-      // LS is SoT for intended amount (sync on-chain before simulate_buy_v2 when dirty).
-      const intendedAmount = resolvePurchaseAmount(predca.weeklyBudgetUsd, ownerBase58);
-
-      // Prefer on-chain simulate_buy_v2 when Predca is ready.
       if (onChainReady) {
         if (
           availableVaultUsdc == null ||
           !Number.isFinite(availableVaultUsdc) ||
-          availableVaultUsdc < intendedAmount
+          availableVaultUsdc < totalUsd
         ) {
           setPurchaseTone("fail");
           showPurchase({
             key: "msg.vaultLowOnChain",
             vars: {
               have: formatDollars(availableVaultUsdc ?? 0),
-              need: formatDollars(intendedAmount),
+              need: formatDollars(totalUsd),
             },
           });
           return;
         }
-
-        // simulate_buy_v2 spends on-chain weeklyBudgetUsdc — sync LS → chain first.
-        const lsAmount = readWeeklyBudgetUsd(DEFAULT_SETTINGS.weeklyAmountUsd, ownerBase58);
-        if (budgetsDiffer(lsAmount, predca.weeklyBudgetUsd)) {
-          setPurchaseTone("pending");
-          showPurchase({ key: "msg.updatingBudget" });
-          const budgetSig = await predca.setWeeklyBudget(lsAmount);
-          if (!budgetSig) {
-            if (markPendingPurchase()) return;
-            const err = predca.lastTxError();
-            if (err) {
-              setPurchaseTone("fail");
-              showPurchase({ key: "msg.budgetSyncFail", detail: err });
-            } else {
-              showPurchase(null);
-              setPurchaseMsg(null);
-            }
-            return;
-          }
-          // setWeeklyBudget's withTx already refreshed; simulateBuy re-fetches budget.
-        }
-
         showPurchase(null);
         setPurchaseMsg(null);
         const sig = await predca.simulateBuy(tokenNames);
@@ -744,7 +726,7 @@ export function OverviewView() {
             key: "msg.purchaseOk",
             vars: {
               sig: sig.slice(0, 8),
-              amount: formatGrouped(intendedAmount, { min: 2, max: 2 }),
+              amount: formatGrouped(totalUsd, { min: 2, max: 2 }),
               tokens: tokenNames.join(" · "),
             },
             withPreview: buyPreview != null,
@@ -882,13 +864,15 @@ export function OverviewView() {
   const restoredClock = restored
     ? fmtPriceClock(restored.savedAt, priceNow, locale)
     : "";
+  const manualZero = manualLegRaw(manualBuyUsd) <= BigInt(0);
   const vaultTooLow =
     availableVaultUsdc == null ||
     !Number.isFinite(availableVaultUsdc) ||
-    availableVaultUsdc < purchaseAmount;
+    availableVaultUsdc < manualBuyUsd;
   // Manual Buy must NOT disable because keeper/auto-buy phase is "buying".
   // Only this click, the user's own tx, missing recs, vault low, or not ready.
   const purchaseDisabled =
+    manualZero ||
     sigUnresolved ||
     buyInFlight ||
     top3.length < 3 ||
@@ -901,6 +885,7 @@ export function OverviewView() {
 
   /** Why Purchase stays gray — shown next to the button (vault check kept). */
   const purchaseDisabledReason: string | null = (() => {
+    if (manualZero) return t("beta.manualZero");
     const key = purchaseDisabledReasonKey({
       purchaseDisabled,
       sigUnresolved,
@@ -918,7 +903,7 @@ export function OverviewView() {
     if (key === "purchase.disabled.vaultLow") {
       return t("purchase.disabled.vaultLow", {
         have: formatDollars(availableVaultUsdc ?? 0),
-        need: formatDollars(purchaseAmount),
+        need: formatDollars(manualBuyUsd),
       });
     }
     return t(key);
@@ -1021,8 +1006,14 @@ export function OverviewView() {
       ? { text: t("overview.noMintHint"), className: "text-[#fbbf24]" }
       : null;
 
+  const latestFee = autoBuy.fees.at(-1)?.feeUsd;
+  const bannerFee = typeof latestFee === "number" && latestFee > 0 ? latestFee : null;
+  const autoBudgetUsd =
+    predca.weeklyBudgetUsd != null ? predca.weeklyBudgetUsd : purchaseAmount;
+
   return (
     <div className="space-y-5">
+      <BetaBanner feeUsd={bannerFee} />
       {isMainnetCluster() ? <MainnetPanels owner={ownerBase58} /> : null}
       {predca.accountUpdating ? (
         <p className="rounded border border-[#fbbf2444] bg-[#141820] px-4 py-3 text-sm leading-relaxed text-[#fbbf24]">
@@ -1099,6 +1090,11 @@ export function OverviewView() {
                 : ""
             }
           />
+          {autoBudgetOverCap(autoBudgetUsd, beta, autoBuy.enabled) ? (
+            <p className="text-xs text-[#fbbf24] sm:col-span-2 lg:col-span-4">
+              {t("beta.autoOver", { max: betaMaxUsdLabel() })}
+            </p>
+          ) : null}
           <Stat
             label={t("predca.vault")}
             value={vaultStat != null ? formatUsd(vaultStat) : "—"}
@@ -1686,39 +1682,37 @@ export function OverviewView() {
             {!rankBlocked && rankError && (
               <p className="mt-3 text-xs text-[#f87171]">{rankError}</p>
             )}
+            <label className="mt-3 block space-y-1">
+              <span className="text-[10px] uppercase tracking-wider text-[#8b95a8]">
+                {t("beta.manualAmount")}
+              </span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={manualText}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setManualDraft({ owner: ownerBase58, text: next });
+                  const parsed = parseManualTotalUsd(next);
+                  if (parsed != null && ownerBase58) writeManualBuyUsd(parsed, ownerBase58);
+                  if (dupWarn?.kind === "buy") setDupWarn(null);
+                }}
+                className="mono-num w-full rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-sm text-[#2dd4bf] outline-none focus:border-[#2dd4bf66]"
+              />
+              <p className="text-[10px] text-[#8b95a8]">
+                {t("beta.manualSplit", {
+                  total: formatGrouped(manualBuyUsd, { min: 2, max: 2 }),
+                  each: formatGrouped(manualLegUsd(manualBuyUsd), { max: 6 }),
+                })}
+              </p>
+            </label>
             {purchaseDisabledReason && !purchaseText && (
               <p className="mt-3 rounded border border-[#fbbf2433] bg-[#fbbf2411] px-3 py-2 text-xs text-[#fbbf24]">
                 {purchaseDisabledReason}
               </p>
             )}
-            {budgetPrompt ? (
-              <div className="mt-3 rounded border border-[#fbbf2433] bg-[#fbbf2411] px-3 py-2 text-xs text-[#fbbf24]">
-                <p>
-                  {t("purchase.confirmBudget", {
-                    from: formatUsd(budgetPrompt.from),
-                    to: formatUsd(budgetPrompt.to),
-                  })}
-                </p>
-                <div className="mt-2 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={acceptBudgetAndBuy}
-                    className="rounded border border-current px-2 py-1 text-[10px] uppercase tracking-wider"
-                  >
-                    {t("btn.confirm")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBudgetPrompt(null)}
-                    className="rounded border border-current px-2 py-1 text-[10px] uppercase tracking-wider"
-                  >
-                    {t("btn.cancel")}
-                  </button>
-                </div>
-              </div>
-            ) : null}
-            {dupNotice("buy", resolvePurchaseAmount(predca.weeklyBudgetUsd, ownerBase58))}
-            {dupInfoNotice("buy", resolvePurchaseAmount(predca.weeklyBudgetUsd, ownerBase58))}
+            {dupNotice("buy", manualBuyUsd)}
+            {dupInfoNotice("buy", manualBuyUsd)}
             <PrivySignWaitNotice className="mt-3" />
             {purchaseText && (
               <p

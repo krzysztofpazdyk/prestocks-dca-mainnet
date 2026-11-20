@@ -59,7 +59,7 @@ test("Grok in the label follows the pipeline, not a stored xAI key", () => {
   const overview = readFileSync(new URL("../components/OverviewView.tsx", import.meta.url), "utf8");
   const title = overview.slice(
     overview.indexOf("function top3TitleFromRank"),
-    overview.indexOf("const BUDGET_EPS"),
+    overview.indexOf("function resolvePurchaseAmount"),
   );
   assert.match(title, /includes\("grok"\)/);
   assert.match(title, /Top-3 · AI/);

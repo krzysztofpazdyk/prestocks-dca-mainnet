@@ -33,7 +33,6 @@ import {
   AUTO_BUY_TICK_MS,
   BANNER_HOLD_MS,
   ENABLE_PENDING_POLL_MS,
-  WEEK_MS,
   canCommitEnabledFromStatus,
   cleanupOwnerForFailedCycle,
   isBannerHoldActive,
@@ -61,6 +60,8 @@ import {
   useIsomorphicLayoutEffect,
 } from "@/lib/hooks/useLatestRef";
 import { usePredca } from "@/lib/hooks/usePredca";
+import { useBeta } from "@/lib/hooks/useBeta";
+import { autoIntervalMs, betaMaxUsdLabel, gateEnableAuto } from "@/lib/beta-limits";
 import {
   applyAutoBuyActionStatus,
   autoBuyStatusIsTransitional,
@@ -127,6 +128,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
   const signMessage = useKeeperSignMessage();
   const predca = usePredca();
   const { locale, t } = useI18n();
+  const { beta, refresh: refreshBeta } = useBeta();
   const [enabled, setEnabledState] = useState(DEFAULT_SETTINGS.autoWeeklyBuy);
   const [prefsReady, setPrefsReady] = useState(false);
   const [phase, setPhase] = useState<AutoBuyPhase>("idle");
@@ -161,6 +163,8 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
   const tRef = useRef(t);
   const localeRef = useRef(locale);
   const nextAtRef = useRef(nextAt);
+  const betaRef = useRef(beta);
+  const refreshBetaRef = useRef(refreshBeta);
   useIsomorphicLayoutEffect(() => {
     commitLatestRef(predcaRef, predca);
     commitLatestRef(connectedRef, connected);
@@ -170,6 +174,8 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
     commitLatestRef(tRef, t);
     commitLatestRef(localeRef, locale);
     commitLatestRef(nextAtRef, nextAt);
+    commitLatestRef(betaRef, beta);
+    commitLatestRef(refreshBetaRef, refreshBeta);
   });
   const ignoreOffUntilRef = useRef(0);
   /** Bumped on every publicKey change — ignore in-flight status/tick/startCycle. */
@@ -408,6 +414,17 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       setMessage(tRef.current("auto.status.needWallet"));
       return;
     }
+    // Above the beta cap the user must pick a button. Do not rewrite the
+    // budget and do not send enable.
+    const betaNow = await refreshBetaRef.current();
+    betaRef.current = betaNow;
+    if (gateEnableAuto(amount, betaNow).action === "ask") {
+      bannerHoldUntilRef.current = Date.now() + BANNER_HOLD_MS;
+      setPhase("blocked");
+      setBlockReason(null);
+      setMessage(tRef.current("beta.autoOver", { max: betaMaxUsdLabel() }));
+      return;
+    }
     if (!canPostAutoEnable(readTypesafeKey())) {
       bannerHoldUntilRef.current = Date.now() + BANNER_HOLD_MS;
       enabledEpochRef.current += 1;
@@ -543,7 +560,9 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
         setBlockReason(null);
         seenKeeperRunRef.current = keeperRunMarker(ran);
         void predcaRef.current.refresh();
-        const nextBuyMs = keeperNextBuyAtMs(ran) ?? Date.now() + WEEK_MS;
+        const nextBuyMs =
+          keeperNextBuyAtMs(ran, undefined, betaRef.current) ??
+          Date.now() + autoIntervalMs(betaRef.current);
         setNextAt(nextBuyMs);
         const amountLabel = formatGrouped(ran.amountUsd ?? amount, {
           min: 2,
@@ -793,7 +812,9 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
         setPhase("ok");
         setDue(false);
         setBlockReason(null);
-        const nextBuyMs = keeperNextBuyAtMs(st) ?? Date.now() + WEEK_MS;
+        const nextBuyMs =
+          keeperNextBuyAtMs(st, undefined, betaRef.current) ??
+          Date.now() + autoIntervalMs(betaRef.current);
         setNextAt(nextBuyMs);
         if (st.amountUsd != null && st.names) {
           setMessage(
@@ -862,7 +883,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
     // startCycle just showed ok / error / blocked. Keeper status often still
     // says off and would replace that banner with "wyłączone".
     if (hold) {
-      const heldNext = keeperNextBuyAtMs(st);
+      const heldNext = keeperNextBuyAtMs(st, undefined, betaRef.current);
       if (heldNext != null) {
         setNextAt(heldNext);
         setDue(false);
@@ -898,11 +919,15 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       setMessage(tRef.current("auto.status.keeperDown"));
       return;
     }
-    const keeperNextBuyMs = keeperNextBuyAtMs(st);
+    const keeperNextBuyMs = keeperNextBuyAtMs(st, undefined, betaRef.current);
     const nextBuyMs =
       keeperNextBuyMs ??
       (nextAtRef.current == null
-        ? keeperNextBuyAtMs(st, predcaRef.current.lastPurchaseOnChain?.ts ?? null)
+        ? keeperNextBuyAtMs(
+            st,
+            predcaRef.current.lastPurchaseOnChain?.ts ?? null,
+            betaRef.current,
+          )
         : null);
     if (nextBuyMs != null) {
       setNextAt(nextBuyMs);

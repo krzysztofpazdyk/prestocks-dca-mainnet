@@ -3,7 +3,8 @@
  * lastPass only supplies skip reasons and an optional rent amount.
  */
 
-import { WEEK_MS, formatWarsawWhen } from "@/lib/auto-weekly-buy";
+import { formatWarsawWhen } from "@/lib/auto-weekly-buy";
+import { autoIntervalMs, type BetaFlag } from "@/lib/beta-limits";
 import { translate } from "@/lib/i18n";
 import type { LastPass } from "@/lib/keeper-client";
 import { RUN_STATUS_PARTIAL } from "@/lib/mainnet-card";
@@ -95,6 +96,8 @@ export function describeAutoRun(input: {
   lastPass: LastPass | null;
   locale: "pl" | "en";
   nextAtMs?: number | null;
+  /** Omitted keeps the full-mode interval. The panel passes the chain flag. */
+  beta?: BetaFlag;
 }): AutoRunView {
   const locale = input.locale;
   const card = input.card;
@@ -113,7 +116,7 @@ export function describeAutoRun(input: {
       typeof input.nextAtMs === "number" && Number.isFinite(input.nextAtMs)
         ? input.nextAtMs
         : lastPass.ts != null
-          ? lastPass.ts + WEEK_MS
+          ? lastPass.ts + autoIntervalMs(input.beta ?? false)
           : null;
     empty.noneHeadline = translate(locale, "mainnet.autoNone", {
       reason: noneReason(lastPass, locale),

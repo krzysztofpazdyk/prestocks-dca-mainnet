@@ -408,7 +408,7 @@ test("outside-app badge shows the unit count and is absent at zero", () => {
     overview.indexOf("function PositionsCard"),
   );
   assert.match(pnlFn, /v\{APP_VERSION\}/);
-  assert.equal(APP_VERSION, "6.0.3");
+  assert.equal(APP_VERSION, "6.0.4");
 
   const entry = readFileSync(
     new URL("../components/HistoryRunEntry.tsx", import.meta.url),

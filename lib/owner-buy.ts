@@ -124,13 +124,15 @@ export function legUsdcRaw(weeklyBudget: bigint): bigint {
 export function planManualBuy(
   card: RunSnap | null,
   requestedMints: readonly string[],
+  legRaw?: bigint,
 ): BuyPlan {
   const mints = [...requestedMints];
   if (mints.length !== 3 || new Set(mints).size !== 3) {
     throw new OwnerBuyError("mints", "Need three different tokens");
   }
   const slippageBps = quoteSlippageBps(card?.maxSlippageBps ?? 0);
-  const usdcRaw = legUsdcRaw(card?.weeklyBudget ?? BigInt(0));
+  const usdcRaw =
+    legRaw != null ? (legRaw > BigInt(0) ? legRaw : BigInt(0)) : legUsdcRaw(card?.weeklyBudget ?? BigInt(0));
   const base = {
     kind: "open" as const,
     legs: [0, 1, 2],
@@ -152,7 +154,7 @@ export function planManualBuy(
  * Same run_index, missing legs only. Open manual run. No age check.
  * This is the only path that repeats one failed leg.
  */
-export function planManualRetry(card: RunSnap | null): BuyPlan | null {
+export function planManualRetry(card: RunSnap | null, legRaw?: bigint): BuyPlan | null {
   if (!card || !card.hasRun || card.runStatus !== RUN_STATUS_OPEN) return null;
   if (card.runOrigin !== ORIGIN_MANUAL || card.runMints.length !== 3) return null;
   const legs = missingLegs(card.legsDone);
@@ -162,7 +164,8 @@ export function planManualRetry(card: RunSnap | null): BuyPlan | null {
     runIndex: card.runIndex,
     legs,
     mints: [...card.runMints],
-    usdcRaw: legUsdcRaw(card.weeklyBudget),
+    usdcRaw:
+      legRaw != null ? (legRaw > BigInt(0) ? legRaw : BigInt(0)) : legUsdcRaw(card.weeklyBudget),
     slippageBps: quoteSlippageBps(card.maxSlippageBps),
     supersedes: false,
   };
@@ -609,26 +612,32 @@ export function rewriteSwapAccounts(build: JupBuild, vault: PublicKey, destinati
   return normalized;
 }
 
+/**
+ * Borsh layout of owner_buy_leg: run_index, leg, mints, amount, quoted_out,
+ * min_out, jup_data. `amount` is USDC base units for this leg.
+ */
 export function encodeOwnerBuyData(args: {
   runIndex: bigint;
   leg: number;
   mints: readonly string[];
+  amount: bigint;
   quotedOut: bigint;
   minOut: bigint;
   jupData: Uint8Array;
 }): Uint8Array {
   const jup = args.jupData;
-  const buf = Buffer.alloc(8 + 8 + 1 + 96 + 8 + 8 + 4 + jup.length);
+  const buf = Buffer.alloc(8 + 8 + 1 + 96 + 8 + 8 + 8 + 4 + jup.length);
   Buffer.from(OWNER_BUY_LEG_DISC).copy(buf, 0);
   buf.writeBigUInt64LE(args.runIndex, 8);
   buf.writeUInt8(args.leg, 16);
   args.mints.forEach((mint, i) => {
     Buffer.from(new PublicKey(mint).toBytes()).copy(buf, 17 + i * 32);
   });
-  buf.writeBigUInt64LE(args.quotedOut, 113);
-  buf.writeBigUInt64LE(args.minOut, 121);
-  buf.writeUInt32LE(jup.length, 129);
-  Buffer.from(jup).copy(buf, 133);
+  buf.writeBigUInt64LE(args.amount, 113);
+  buf.writeBigUInt64LE(args.quotedOut, 121);
+  buf.writeBigUInt64LE(args.minOut, 129);
+  buf.writeUInt32LE(jup.length, 137);
+  Buffer.from(jup).copy(buf, 141);
   return buf;
 }
 
@@ -663,6 +672,8 @@ export type AssembleInput = {
   cuPriceMicroLamports?: number;
   createAta: boolean;
   outputMint: string;
+  /** USDC base units for this leg. Defaults to the quote's inAmount. */
+  amount?: bigint;
 };
 
 export function assembleOwnerBuy(input: AssembleInput): VersionedTransaction {
@@ -686,10 +697,19 @@ export function assembleOwnerBuy(input: AssembleInput): VersionedTransaction {
   }
   const destination = ataFor(input.owner, new PublicKey(input.outputMint));
   const remaining = rewriteSwapAccounts(input.build, input.vault, destination);
+  const routeIn = input.build.inAmount;
+  const amount = input.amount ?? routeIn;
+  if (amount == null || amount <= BigInt(0)) {
+    throw new OwnerBuyError("amount", "Unexpected amount");
+  }
+  if (routeIn != null && routeIn !== amount) {
+    throw new OwnerBuyError("amount", "Unexpected amount");
+  }
   const data = encodeOwnerBuyData({
     runIndex: input.runIndex,
     leg: input.leg,
     mints: input.mints,
+    amount,
     quotedOut: input.build.outAmount,
     minOut: input.build.otherAmountThreshold,
     jupData: input.build.data,

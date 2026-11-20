@@ -242,8 +242,10 @@ test("assembled buy has one signer, the owner as fee payer, and Jupiter amounts 
   assert.equal(ixs[1].data[0], 3);
   assert.equal(ixs[2].programId.toBase58(), ASSOCIATED_TOKEN_PROGRAM_ID.toBase58());
   assert.equal(ixs[3].programId.toBase58(), programId.toBase58());
-  assert.equal(Buffer.from(ixs[3].data).readBigUInt64LE(113), BigInt(outAmount));
-  assert.equal(Buffer.from(ixs[3].data).readBigUInt64LE(121), BigInt(minOut));
+  assert.equal(Buffer.from(ixs[3].data).readBigUInt64LE(113), BigInt(amount));
+  assert.equal(Buffer.from(ixs[3].data).readBigUInt64LE(121), BigInt(outAmount));
+  assert.equal(Buffer.from(ixs[3].data).readBigUInt64LE(129), BigInt(minOut));
+  assert.equal(Buffer.from(ixs[3].data).readUInt32LE(137), ixs[3].data.length - 141);
   assert.equal(ixs[3].keys[5].pubkey.toBase58(), vault.toBase58());
   assert.equal(ixs.some((ix) => ix.keys.some((key) => key.pubkey.toBase58() === "setup-should-not-land")), false);
   assert.ok(txPacketBytes(tx) < 1232);

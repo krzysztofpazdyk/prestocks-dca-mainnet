@@ -680,7 +680,7 @@ test("owner_ata_missing is not a waiting state and does not add a wallet-prep ca
   assert.equal(overview.includes("Przygotuj portfel"), false);
   assert.equal(settings.includes("Przygotuj portfel"), false);
   assert.match(overview, /account\.updating/);
-  assert.equal(APP_VERSION, "6.0.3");
+  assert.equal(APP_VERSION, "6.0.4");
 });
 
 test("receipt snapshot skips a placeholder, a bad sha, and an unknown version", async () => {
