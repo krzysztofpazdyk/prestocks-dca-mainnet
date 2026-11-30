@@ -25,7 +25,7 @@ import { shown, translate } from "@/lib/i18n";
 import { formatDollars } from "@/lib/number-format";
 import { decodeUserConfig, type UserCard } from "@/lib/user-config";
 import { textKeepingSignature } from "@/lib/vault-follow-up";
-import { isMainnetCluster } from "@/lib/cluster";
+import { BUILD_ENV, isMainnetCluster } from "@/lib/cluster";
 import { USDC_MAINNET_MINT } from "@/lib/universe";
 
 export const DEFAULT_PROGRAM_ID =
@@ -54,9 +54,11 @@ function predcaErrorText(code: number): string | null {
   return shown(`auto.error.predca.${code}`);
 }
 
-export function programId(): PublicKey {
+export function programId(
+  env: Record<string, string | undefined> = BUILD_ENV,
+): PublicKey {
   const raw =
-    process.env.NEXT_PUBLIC_PREDCA_PROGRAM_ID?.trim() || DEFAULT_PROGRAM_ID;
+    env.NEXT_PUBLIC_PREDCA_PROGRAM_ID?.trim() || DEFAULT_PROGRAM_ID;
   return new PublicKey(raw);
 }
 
@@ -66,7 +68,7 @@ export function programId(): PublicKey {
  * Devnet stays empty until NEXT_PUBLIC_USDC_MINT is set.
  */
 export function usdcMintOrNull(
-  env: Record<string, string | undefined> = process.env,
+  env: Record<string, string | undefined> = BUILD_ENV,
 ): PublicKey | null {
   if (isMainnetCluster(env)) return new PublicKey(USDC_MAINNET_MINT);
   const raw = env.NEXT_PUBLIC_USDC_MINT?.trim();
@@ -80,7 +82,7 @@ export function usdcMintOrNull(
 
 /** Hint shown next to a missing ATA or an empty USDC balance. */
 export function usdcMintHint(
-  env: Record<string, string | undefined> = process.env,
+  env: Record<string, string | undefined> = BUILD_ENV,
 ): string {
   return usdcMintOrNull(env)?.toBase58() ?? MOCK_USDC_MINT;
 }
@@ -94,15 +96,17 @@ export const HELIUS_DEVNET_RPC = "https://devnet.helius-rpc.com";
  * Prefer NEXT_PUBLIC_RPC_URL; production/Pages never falls back to localnet.
  * Local `next dev` may use 127.0.0.1:8899 when no env is set.
  */
-export function rpcUrl(): string {
+export function rpcUrl(
+  env: Record<string, string | undefined> = BUILD_ENV,
+): string {
   const fromEnv =
-    process.env.NEXT_PUBLIC_RPC_URL?.trim() ||
-    process.env.NEXT_PUBLIC_SOLANA_RPC?.trim();
+    env.NEXT_PUBLIC_RPC_URL?.trim() ||
+    env.NEXT_PUBLIC_SOLANA_RPC?.trim();
   if (fromEnv) return fromEnv;
 
   // Production / static Pages build: never fall back to localnet.
   // Prefer public api.devnet (Helius without api-key returns 401).
-  if (process.env.NODE_ENV === "production") {
+  if (env.NODE_ENV === "production") {
     return PUBLIC_DEVNET_RPC;
   }
 

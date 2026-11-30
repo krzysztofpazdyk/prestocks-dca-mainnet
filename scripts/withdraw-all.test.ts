@@ -603,7 +603,7 @@ test("withdraw-all never calls fetch, including retries and close", async () => 
   assert.doesNotMatch(imports, /keeper-enabled/);
 });
 
-test("i18n keys, Overview buttons, version 6.0.4, and IDL names not numbers", () => {
+test("i18n keys, Overview buttons, version 6.0.5, and IDL names not numbers", () => {
   const keys = [
     "predca.withdrawAll",
     "predca.withdrawAllClose",
@@ -639,7 +639,7 @@ test("i18n keys, Overview buttons, version 6.0.4, and IDL names not numbers", ()
   const hook = readFileSync(new URL("../lib/hooks/usePredca.ts", import.meta.url), "utf8");
   assert.match(hook, /withdrawAllFlow/);
   assert.match(hook, /kind: "withdraw"/);
-  assert.equal(APP_VERSION, "6.0.4");
+  assert.equal(APP_VERSION, "6.0.5");
   assert.equal(programErrorName(namedErr("InsufficientVault")), "InsufficientVault");
   assert.equal(isNamedProgramError(namedErr("VaultNotEmpty"), "VaultNotEmpty"), true);
   assert.equal(isNamedProgramError({ message: "custom program error: 0x1772" }, "InsufficientVault"), false);

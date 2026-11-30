@@ -4,6 +4,23 @@
  * Mainnet is never the default.
  */
 
+/**
+ * Values Next can inline. Each field is its own `process.env.NAME` read.
+ * A default of `process.env` stays a dynamic object (`e=r.env`) and the
+ * client bundle never sees NEXT_PUBLIC_*.
+ * This module stays free of `@/` imports so `next.config.ts` can load it.
+ */
+export const BUILD_ENV = {
+  NEXT_PUBLIC_CLUSTER: process.env.NEXT_PUBLIC_CLUSTER,
+  NEXT_PUBLIC_RPC_URL: process.env.NEXT_PUBLIC_RPC_URL,
+  NEXT_PUBLIC_USDC_MINT: process.env.NEXT_PUBLIC_USDC_MINT,
+  NEXT_PUBLIC_PREDCA_PROGRAM_ID: process.env.NEXT_PUBLIC_PREDCA_PROGRAM_ID,
+  NEXT_PUBLIC_PRIVY_APP_ID: process.env.NEXT_PUBLIC_PRIVY_APP_ID,
+  NEXT_PUBLIC_SOLANA_RPC: process.env.NEXT_PUBLIC_SOLANA_RPC,
+  NEXT_PUBLIC_ALLOW_LOCAL_RPC: process.env.NEXT_PUBLIC_ALLOW_LOCAL_RPC,
+  NODE_ENV: process.env.NODE_ENV,
+};
+
 export type ClusterName = "mainnet" | "devnet";
 
 export type ConfigIssue =
@@ -15,22 +32,22 @@ export type ConfigIssue =
 
 type Env = Record<string, string | undefined>;
 
-export function activeCluster(env: Env = process.env): ClusterName {
+export function activeCluster(env: Env = BUILD_ENV): ClusterName {
   return (env.NEXT_PUBLIC_CLUSTER ?? "").trim().toLowerCase() === "mainnet"
     ? "mainnet"
     : "devnet";
 }
 
-export function isMainnetCluster(env: Env = process.env): boolean {
+export function isMainnetCluster(env: Env = BUILD_ENV): boolean {
   return activeCluster(env) === "mainnet";
 }
 
 /** Nav pill. MAINNET only when the cluster env says so. */
-export function networkBadgeLabel(env: Env = process.env): "MAINNET" | "DEVNET" {
+export function networkBadgeLabel(env: Env = BUILD_ENV): "MAINNET" | "DEVNET" {
   return isMainnetCluster(env) ? "MAINNET" : "DEVNET";
 }
 
-export function productionLocalRpcError(env: Env = process.env): ConfigIssue | null {
+export function productionLocalRpcError(env: Env = BUILD_ENV): ConfigIssue | null {
   if (env.NODE_ENV === "production" && env.NEXT_PUBLIC_ALLOW_LOCAL_RPC === "1") {
     return "local-rpc-in-production";
   }
@@ -48,7 +65,7 @@ function heliusHost(hostname: string): boolean {
  * and never in a production build.
  * Devnet keeps today's RPC (no extra host check).
  */
-export function rpcUrlIssue(url: string, env: Env = process.env): ConfigIssue | null {
+export function rpcUrlIssue(url: string, env: Env = BUILD_ENV): ConfigIssue | null {
   const prod = productionLocalRpcError(env);
   if (prod) return prod;
   if (!isMainnetCluster(env)) return null;
@@ -69,7 +86,7 @@ export function rpcUrlIssue(url: string, env: Env = process.env): ConfigIssue | 
 }
 
 /** Null when the app may talk to the network. */
-export function mainnetConfigIssue(env: Env = process.env): ConfigIssue | null {
+export function mainnetConfigIssue(env: Env = BUILD_ENV): ConfigIssue | null {
   const prod = productionLocalRpcError(env);
   if (prod) return prod;
   if (!isMainnetCluster(env)) return null;
@@ -106,7 +123,7 @@ export function configIssueMessage(issue: ConfigIssue, locale: "pl" | "en" = "pl
  * does not call `fetchImpl`.
  */
 export function bootCluster(
-  env: Env = process.env,
+  env: Env = BUILD_ENV,
   fetchImpl?: typeof fetch,
 ): { ok: true } | { ok: false; issue: ConfigIssue; message: string } {
   const issue = mainnetConfigIssue(env);

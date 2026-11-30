@@ -52,8 +52,8 @@ function pass(over: Partial<LastPass> = {}): LastPass {
   };
 }
 
-test("app version is 6.0.4", () => {
-  assert.equal(APP_VERSION, "6.0.4");
+test("app version is 6.0.5", () => {
+  assert.equal(APP_VERSION, "6.0.5");
 });
 
 test("lastPass accepts a good payload and drops bad fields", () => {
