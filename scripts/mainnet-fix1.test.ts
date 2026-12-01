@@ -101,7 +101,7 @@ function prices(names: readonly string[], value: number | null = 2): Record<stri
 }
 
 test("mainnet USDC is the canonical mint and devnet keeps the mock hint", () => {
-  assert.equal(APP_VERSION, "6.0.4");
+  assert.equal(APP_VERSION, "6.0.5");
   const mainnet = {
     NEXT_PUBLIC_CLUSTER: "mainnet",
     NEXT_PUBLIC_USDC_MINT: MOCK_USDC_MINT,

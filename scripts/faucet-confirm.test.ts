@@ -14,6 +14,7 @@ import {
   type FaucetBalanceRead,
 } from "../lib/dca-api";
 import { translate } from "../lib/i18n";
+import { BUILD_ENV } from "../lib/cluster";
 import { resetRuntimeConfigForTests } from "../lib/runtime-config";
 
 const API = "https://faucet.example";
@@ -495,8 +496,8 @@ describe("faucet confirm", { concurrency: false }, () => {
   });
 
   test("readFaucetBalances calls the USDC and SOL readers", async () => {
-    const prevMint = process.env.NEXT_PUBLIC_USDC_MINT;
-    process.env.NEXT_PUBLIC_USDC_MINT =
+    const prevMint = BUILD_ENV.NEXT_PUBLIC_USDC_MINT;
+    BUILD_ENV.NEXT_PUBLIC_USDC_MINT =
       "3xtTBfHRf8AKEmhbFYqRoXfi9RaxxiqG9YfifjCjD4qm";
     const wallet = Keypair.generate().publicKey.toBase58();
     let tokenReads = 0;
@@ -520,8 +521,7 @@ describe("faucet confirm", { concurrency: false }, () => {
       assert.equal(tokenReads, 1);
       assert.equal(solReads, 1);
     } finally {
-      if (prevMint === undefined) delete process.env.NEXT_PUBLIC_USDC_MINT;
-      else process.env.NEXT_PUBLIC_USDC_MINT = prevMint;
+      BUILD_ENV.NEXT_PUBLIC_USDC_MINT = prevMint;
     }
   });
 
