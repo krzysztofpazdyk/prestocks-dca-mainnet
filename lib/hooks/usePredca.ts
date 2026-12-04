@@ -386,6 +386,12 @@ function pendingKindLabel(locale: Locale, kind: PendingTxKind): string {
       return translate(locale, "dup.action.buy");
     case "budget":
       return translate(locale, "tx.kind.budget");
+    case "deposits":
+      return translate(locale, "tx.kind.deposits");
+    case "exclusions":
+      return translate(locale, "tx.kind.exclusions");
+    case "admin":
+      return translate(locale, "tx.kind.admin");
   }
 }
 
@@ -422,6 +428,12 @@ function successForRecord(rec: PendingTxRecord): string {
       return translate(locale, "tx.ok.withdraw", { amount: txAmount(locale, amt) });
     case "budget":
       return translate(locale, "tx.ok.budget");
+    case "deposits":
+      return translate(locale, "tx.ok.deposits");
+    case "exclusions":
+      return translate(locale, "tx.ok.exclusions");
+    case "admin":
+      return translate(locale, "tx.ok.admin");
     case "buy":
       return rec.amountUsd != null
         ? translate(locale, "tx.ok.buyConfirmed", {
@@ -1709,7 +1721,12 @@ function usePredcaImpl() {
     let failed: RefreshCommit | null = null;
     try {
       if (!followStill()) return;
-      if (kind === "budget") {
+      if (
+        kind === "budget" ||
+        kind === "deposits" ||
+        kind === "exclusions" ||
+        kind === "admin"
+      ) {
         await refresh({ publish: true, nested: true, quiet: true });
         return;
       }
@@ -2160,16 +2177,23 @@ function usePredcaImpl() {
     }
   }
 
-  async function sendOwnerIxs(instructions: TransactionInstruction[]): Promise<string | null> {
+  async function sendOwnerIxs(
+    instructions: TransactionInstruction[],
+    kind: "deposits" | "exclusions" | "admin",
+  ): Promise<string | null> {
     if (!owner) {
       reportError(shown("tx.err.connectWallet"));
       return null;
     }
-    return withTx(
-      () => sendWithdrawInstructions(instructions),
-      translate(getLocaleSnapshot(), "tx.ok.saved"),
-      { kind: "budget" },
-    );
+    const okKey =
+      kind === "deposits"
+        ? "tx.ok.deposits"
+        : kind === "exclusions"
+          ? "tx.ok.exclusions"
+          : "tx.ok.admin";
+    return withTx(() => sendWithdrawInstructions(instructions), translate(getLocaleSnapshot(), okKey), {
+      kind,
+    });
   }
 
   async function runWithdrawAll(opts: {

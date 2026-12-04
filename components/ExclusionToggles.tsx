@@ -49,9 +49,12 @@ export function ExclusionToggles() {
         disabled={!dirty || !publicKey || predca.txPending}
         onClick={() => {
           if (!publicKey) return;
-          void predca.sendOwnerIxs([
-            setExclusionsInstruction(programId(), publicKey, userConfigPda(publicKey)[0], bitmap),
-          ]).then(() => {
+          void predca.sendOwnerIxs(
+            [
+              setExclusionsInstruction(programId(), publicKey, userConfigPda(publicKey)[0], bitmap),
+            ],
+            "exclusions",
+          ).then(() => {
             setDraft(null);
             void predca.refresh();
           });

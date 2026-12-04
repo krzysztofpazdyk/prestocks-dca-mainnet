@@ -307,6 +307,30 @@ test("duplicate sends recheck, then warn, and budget is not in the guard", () =>
   assert.equal(DUPLICATE_GUARD_KINDS.has("budget"), false);
 });
 
+test("deposits, exclusions, and admin persist and stay outside the duplicate guard", () => {
+  const now = 1_000_000;
+  for (const kind of ["budget", "deposits", "exclusions", "admin"] as const) {
+    const storage = memStorage();
+    writePendingRecord(storage, rec({ kind, signature: sig(8), createdAtMs: now }));
+    const rows = readPendingRecords(storage, OWNER, now);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.kind, kind);
+  }
+  assert.equal(DUPLICATE_GUARD_KINDS.has("budget"), false);
+  assert.equal(DUPLICATE_GUARD_KINDS.has("deposits"), false);
+  assert.equal(DUPLICATE_GUARD_KINDS.has("exclusions"), false);
+  assert.equal(DUPLICATE_GUARD_KINDS.has("admin"), false);
+  assert.equal(sameActionFamily("deposits", "deposit"), false);
+  assert.equal(sameActionFamily("deposits", "deposits"), true);
+  assert.equal(sameActionFamily("exclusions", "admin"), false);
+  const dropped = memStorage();
+  dropped.setItem(
+    `${PENDING_TX_LS_PREFIX}${OWNER}`,
+    JSON.stringify([{ ...rec({ signature: sig(8), createdAtMs: now }), kind: "settings" }]),
+  );
+  assert.equal(readPendingRecords(dropped, OWNER, now).length, 0);
+});
+
 test("block-height expiry is not a confirm timeout, and both still count as unconfirmed when signed", () => {
   const signature = sig(4);
   const height = new TransactionExpiredBlockheightExceededError(signature);

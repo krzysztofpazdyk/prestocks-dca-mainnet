@@ -1,7 +1,15 @@
 import { translate } from "@/lib/i18n";
 import { getLocaleSnapshot } from "@/lib/locale-store";
 
-export type PendingTxKind = "deposit" | "init_deposit" | "withdraw" | "budget" | "buy";
+export type PendingTxKind =
+  | "deposit"
+  | "init_deposit"
+  | "withdraw"
+  | "budget"
+  | "buy"
+  | "deposits"
+  | "exclusions"
+  | "admin";
 
 export type PendingTxRecord = {
   signature: string;
@@ -65,6 +73,9 @@ const KINDS: ReadonlySet<string> = new Set([
   "withdraw",
   "budget",
   "buy",
+  "deposits",
+  "exclusions",
+  "admin",
 ]);
 
 export function expiryFromHeight(heightAtTimeout: number): number {

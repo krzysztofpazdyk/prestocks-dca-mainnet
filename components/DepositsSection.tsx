@@ -106,6 +106,7 @@ export function DepositsSection() {
     for (const batch of batchesOf(recoverable)) {
       const sig = await predca.sendOwnerIxs(
         batch.map((row) => closePriceRefInstruction(pid, publicKey, row.pubkey)),
+        "deposits",
       );
       if (!sig) return;
     }

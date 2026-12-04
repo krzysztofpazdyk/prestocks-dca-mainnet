@@ -149,7 +149,7 @@ export function MintAdminPanel() {
         : pending.kind === "add"
           ? addMintInstruction(pid, publicKey, new PublicKey(pending.mint ?? mintText.trim()))
           : retireMintInstruction(pid, publicKey, new PublicKey(pending.mint ?? ""));
-    const sig = await predca.sendOwnerIxs([ix]);
+    const sig = await predca.sendOwnerIxs([ix], "admin");
     if (sig) setPending(null);
   }
 

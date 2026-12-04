@@ -404,3 +404,78 @@ test("production source has no static mint name map", () => {
   assert.equal(tracked.includes(banned[0]), false);
   assert.equal(tracked.includes(banned[1]), false);
 });
+
+function caseClause(src: string, fn: string, kind: string): string {
+  const start = src.indexOf(`function ${fn}`);
+  assert.ok(start > 0, fn);
+  const body = src.slice(start);
+  const at = body.indexOf(`case "${kind}":`);
+  assert.ok(at > 0, `${fn} ${kind}`);
+  const next = body.indexOf("case ", at + 6);
+  const end = next === -1 ? body.indexOf("}", at) : next;
+  return body.slice(at, end);
+}
+
+test("budget labels stay, and deposits, exclusions, and admin use their own copy", () => {
+  assert.equal(translate("pl", "tx.kind.budget"), "zmiana budżetu");
+  assert.equal(translate("en", "tx.kind.budget"), "budget change");
+  assert.equal(translate("pl", "tx.ok.budget"), "Zapisano budżet dzienny on-chain.");
+  assert.equal(translate("en", "tx.ok.budget"), "Saved the daily budget on-chain.");
+
+  const rows = [
+    ["deposits", "odzysk kaucji", "deposit recovery", "Zwrócono kaucje.", "Deposits recovered."],
+    ["exclusions", "zmiana wykluczeń", "exclusion change", "Zapisano wykluczenia on-chain.", "Saved exclusions on-chain."],
+    ["admin", "zmiana listy tokenów", "token list change", "Zapisano zmianę listy tokenów on-chain.", "Saved the token list change on-chain."],
+  ] as const;
+  for (const [kind, plKind, enKind, plOk, enOk] of rows) {
+    assert.equal(translate("pl", `tx.kind.${kind}`), plKind);
+    assert.equal(translate("en", `tx.kind.${kind}`), enKind);
+    assert.equal(translate("pl", `tx.ok.${kind}`), plOk);
+    assert.equal(translate("en", `tx.ok.${kind}`), enOk);
+    assert.notEqual(plKind, translate("pl", "tx.kind.budget"));
+    assert.notEqual(enKind, translate("en", "tx.kind.budget"));
+    assert.notEqual(plOk, translate("pl", "tx.ok.budget"));
+    assert.notEqual(enOk, translate("en", "tx.ok.budget"));
+  }
+
+  const hook = read("../lib/hooks/usePredca.ts");
+  for (const kind of ["budget", "deposits", "exclusions", "admin"] as const) {
+    const label = caseClause(hook, "pendingKindLabel", kind);
+    const success = caseClause(hook, "successForRecord", kind);
+    assert.match(label, new RegExp(`tx\\.kind\\.${kind}`));
+    assert.match(success, new RegExp(`tx\\.ok\\.${kind}`));
+    if (kind !== "budget") {
+      assert.doesNotMatch(label, /tx\.kind\.budget/);
+      assert.doesNotMatch(success, /tx\.ok\.budget/);
+    }
+  }
+
+  const send = hook.slice(
+    hook.indexOf("async function sendOwnerIxs"),
+    hook.indexOf("async function runWithdrawAll"),
+  );
+  assert.match(send, /kind: "deposits" \| "exclusions" \| "admin"/);
+  assert.doesNotMatch(send, /"budget"/);
+  assert.match(send, /tx\.ok\.deposits/);
+  assert.match(send, /tx\.ok\.exclusions/);
+  assert.match(send, /tx\.ok\.admin/);
+  const budgetFn = hook.slice(
+    hook.indexOf("async function setWeeklyBudget"),
+    hook.indexOf("const previewBuy"),
+  );
+  assert.match(budgetFn, /kind: "budget"/);
+  assert.match(budgetFn, /tx\.ok\.budget/);
+
+  assert.match(read("../components/DepositsSection.tsx"), /"deposits"/);
+  assert.match(read("../components/ExclusionToggles.tsx"), /"exclusions"/);
+  assert.match(read("../components/MintAdminPanel.tsx"), /sendOwnerIxs\(\[ix\], "admin"\)/);
+
+  const readme = read("../README.md");
+  assert.match(
+    readme,
+    /wraca do harmonogramu raz dziennie po `end_beta` \(`FULL_MIN_INTERVAL` = 86_400\)/,
+  );
+  assert.doesNotMatch(readme, /harmonogramu 7 dni/);
+  assert.match(readme, /PreStocks Weekly DCA/);
+  assert.match(readme, /noir3\.predca_weekly_budget_usd/);
+});

@@ -204,6 +204,9 @@ const pl: Dict = {
   "tx.ok.deposit": "Wpłacono ${amount} do vault.",
   "tx.ok.withdraw": "Wypłacono ${amount} z vault.",
   "tx.ok.budget": "Zapisano budżet dzienny on-chain.",
+  "tx.ok.deposits": "Zwrócono kaucje.",
+  "tx.ok.exclusions": "Zapisano wykluczenia on-chain.",
+  "tx.ok.admin": "Zapisano zmianę listy tokenów on-chain.",
   "tx.ok.buyConfirmed": "Zakup on-chain potwierdzony: ${amount} z vault.",
   "tx.ok.buyConfirmedShort": "Zakup on-chain potwierdzony.",
   "tx.ok.simulateBuy":
@@ -484,6 +487,9 @@ const pl: Dict = {
 
   "tx.priorSession": "Transakcja z poprzedniej sesji weszła: {kind} {tail}",
   "tx.kind.budget": "zmiana budżetu",
+  "tx.kind.deposits": "odzysk kaucji",
+  "tx.kind.exclusions": "zmiana wykluczeń",
+  "tx.kind.admin": "zmiana listy tokenów",
   "tx.sessionCheck": "Sprawdzam transakcję z poprzedniej sesji…",
   "tx.err.connectWallet": "Podłącz portfel.",
   "tx.err.noUsdcMint": "Brak NEXT_PUBLIC_USDC_MINT. Ustaw mock mint ({mint}).",
@@ -844,6 +850,9 @@ const en: Dict = {
   "tx.ok.deposit": "Deposited ${amount} into the vault.",
   "tx.ok.withdraw": "Withdrew ${amount} from the vault.",
   "tx.ok.budget": "Saved the daily budget on-chain.",
+  "tx.ok.deposits": "Deposits recovered.",
+  "tx.ok.exclusions": "Saved exclusions on-chain.",
+  "tx.ok.admin": "Saved the token list change on-chain.",
   "tx.ok.buyConfirmed": "On-chain purchase confirmed: ${amount} from the vault.",
   "tx.ok.buyConfirmedShort": "On-chain purchase confirmed.",
   "tx.ok.simulateBuy":
@@ -1124,6 +1133,9 @@ const en: Dict = {
 
   "tx.priorSession": "Transaction from the previous session landed: {kind} {tail}",
   "tx.kind.budget": "budget change",
+  "tx.kind.deposits": "deposit recovery",
+  "tx.kind.exclusions": "exclusion change",
+  "tx.kind.admin": "token list change",
   "tx.sessionCheck": "Checking the transaction from the previous session…",
   "tx.err.connectWallet": "Connect a wallet.",
   "tx.err.noUsdcMint": "Missing NEXT_PUBLIC_USDC_MINT. Set the mock mint ({mint}).",
