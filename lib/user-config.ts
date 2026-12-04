@@ -63,6 +63,8 @@ export type DecodedUserConfig = {
   card?: UserCard;
   /** Present only on the 314-byte mainnet account. */
   mainnet?: MainnetCard;
+  /** Mainnet exclusion bitmap. Absent on legacy and devnet cards. */
+  excludeBitmap?: Uint8Array;
 };
 
 function viewOf(data: Uint8Array): DataView {
@@ -131,7 +133,8 @@ export function decodeUserConfig(data: Uint8Array): DecodedUserConfig {
   };
   if (data.length === LEGACY_USER_CONFIG_LEN) return base;
   if (data.length === MAINNET_USER_CONFIG_LEN) {
-    return { ...base, legacy: false, mainnet: decodeMainnetCard(data) };
+    const mainnet = decodeMainnetCard(data);
+    return { ...base, legacy: false, mainnet, excludeBitmap: mainnet.excludeBitmap };
   }
 
   const cardVersion = data[off];

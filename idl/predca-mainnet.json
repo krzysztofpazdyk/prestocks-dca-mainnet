@@ -8,6 +8,122 @@
   },
   "instructions": [
     {
+      "name": "accept_authority",
+      "docs": [
+        "Pending authority takes `config.authority` and clears the proposal."
+      ],
+      "discriminator": [
+        107,
+        86,
+        198,
+        91,
+        33,
+        12,
+        107,
+        160
+      ],
+      "accounts": [
+        {
+          "name": "pending_authority",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "add_mint",
+      "docs": [
+        "Authority appends one PreStocks mint. The entry stays forever; retire clears `active`."
+      ],
+      "discriminator": [
+        171,
+        222,
+        111,
+        37,
+        60,
+        166,
+        208,
+        108
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint_list",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  105,
+                  110,
+                  116,
+                  95,
+                  108,
+                  105,
+                  115,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "close_config",
       "discriminator": [
         145,
@@ -108,6 +224,128 @@
                   105,
                   103
                 ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "close_mint_list",
+      "docs": [
+        "Authority closes the mint list. Requires `config.paused`. All rent returns to the authority."
+      ],
+      "discriminator": [
+        98,
+        46,
+        53,
+        150,
+        102,
+        21,
+        77,
+        227
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint_list",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  105,
+                  110,
+                  116,
+                  95,
+                  108,
+                  105,
+                  115,
+                  116
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "close_price_ref",
+      "docs": [
+        "Owner closes one price-reference account. Rent returns to the owner."
+      ],
+      "discriminator": [
+        243,
+        149,
+        83,
+        13,
+        209,
+        59,
+        164,
+        231
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "price_ref",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  105,
+                  99,
+                  101,
+                  95,
+                  114,
+                  101,
+                  102
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              },
+              {
+                "kind": "account",
+                "path": "price_ref.mint",
+                "account": "PriceRef"
               }
             ]
           }
@@ -395,6 +633,77 @@
       ]
     },
     {
+      "name": "init_mint_list",
+      "docs": [
+        "Authority creates the empty mint list. Rent is 716_280 lamports."
+      ],
+      "discriminator": [
+        231,
+        162,
+        47,
+        253,
+        4,
+        10,
+        149,
+        203
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint_list",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  105,
+                  110,
+                  116,
+                  95,
+                  108,
+                  105,
+                  115,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "initialize_config",
       "discriminator": [
         208,
@@ -529,7 +838,7 @@
       ],
       "args": [
         {
-          "name": "weekly_budget_usdc",
+          "name": "daily_budget_usdc",
           "type": "u64"
         }
       ]
@@ -659,6 +968,35 @@
         {
           "name": "instructions_sysvar",
           "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "mint_list",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  105,
+                  110,
+                  116,
+                  95,
+                  108,
+                  105,
+                  115,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "price_ref",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -783,7 +1121,7 @@
       "docs": [
         "Owner-signed leg. The owner is the only signer and the fee payer.",
         "`amount` is USDC base units for this leg. No service fee, no interval, no beta cap.",
-        "Does not read or write `weekly_budget_usdc` or `last_run_ts`."
+        "Does not read or write `daily_budget_usdc` or `last_run_ts`."
       ],
       "discriminator": [
         234,
@@ -864,6 +1202,35 @@
               }
             ]
           }
+        },
+        {
+          "name": "mint_list",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  105,
+                  110,
+                  116,
+                  95,
+                  108,
+                  105,
+                  115,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "price_ref",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -899,6 +1266,233 @@
         {
           "name": "jup_data",
           "type": "bytes"
+        }
+      ]
+    },
+    {
+      "name": "propose_authority",
+      "docs": [
+        "Current authority names the next authority. Does not change `authority`."
+      ],
+      "discriminator": [
+        20,
+        148,
+        236,
+        198,
+        76,
+        119,
+        99,
+        142
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "new_authority",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "retire_mint",
+      "docs": [
+        "Authority sets `active = false`. The entry stays so exclusion bits and price refs keep their index."
+      ],
+      "discriminator": [
+        20,
+        141,
+        232,
+        95,
+        39,
+        103,
+        243,
+        236
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint_list",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  105,
+                  110,
+                  116,
+                  95,
+                  108,
+                  105,
+                  115,
+                  116
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "mint",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "set_daily_budget",
+      "discriminator": [
+        234,
+        84,
+        236,
+        73,
+        66,
+        3,
+        94,
+        52
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "user_config"
+          ]
+        },
+        {
+          "name": "user_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  115,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "daily_budget_usdc",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "set_exclusions",
+      "docs": [
+        "Owner writes the 16-byte exclusion bitmap. Bits past the mint list are stored and ignored."
+      ],
+      "discriminator": [
+        162,
+        137,
+        179,
+        109,
+        85,
+        162,
+        88,
+        9
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "user_config"
+          ]
+        },
+        {
+          "name": "user_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  115,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "bitmap",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
         }
       ]
     },
@@ -1186,55 +1780,6 @@
       ]
     },
     {
-      "name": "set_weekly_budget",
-      "discriminator": [
-        217,
-        179,
-        16,
-        106,
-        23,
-        240,
-        6,
-        134
-      ],
-      "accounts": [
-        {
-          "name": "owner",
-          "signer": true,
-          "relations": [
-            "user_config"
-          ]
-        },
-        {
-          "name": "user_config",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  117,
-                  115,
-                  101,
-                  114
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "owner"
-              }
-            ]
-          }
-        }
-      ],
-      "args": [
-        {
-          "name": "weekly_budget_usdc",
-          "type": "u64"
-        }
-      ]
-    },
-    {
       "name": "withdraw_usdc",
       "discriminator": [
         114,
@@ -1331,6 +1876,32 @@
       ]
     },
     {
+      "name": "MintList",
+      "discriminator": [
+        138,
+        34,
+        30,
+        123,
+        29,
+        32,
+        204,
+        102
+      ]
+    },
+    {
+      "name": "PriceRef",
+      "discriminator": [
+        30,
+        32,
+        178,
+        102,
+        135,
+        195,
+        18,
+        83
+      ]
+    },
+    {
       "name": "ProgramConfig",
       "discriminator": [
         196,
@@ -1404,7 +1975,7 @@
     {
       "code": 6003,
       "name": "InvalidBudget",
-      "msg": "Invalid weekly budget (must be > 0)"
+      "msg": "Invalid daily budget (must be > 0)"
     },
     {
       "code": 6004,
@@ -1520,6 +2091,46 @@
       "code": 6026,
       "name": "BetaLimit",
       "msg": "Beta limit: at most 1 USDC per token per buy"
+    },
+    {
+      "code": 6027,
+      "name": "NoPendingAuthority",
+      "msg": "No pending authority"
+    },
+    {
+      "code": 6028,
+      "name": "NotPendingAuthority",
+      "msg": "Signer is not the pending authority"
+    },
+    {
+      "code": 6029,
+      "name": "PriceAboveLimit",
+      "msg": "Price is more than 55% above the previous buy of this token"
+    },
+    {
+      "code": 6030,
+      "name": "MintAlreadyListed",
+      "msg": "Mint is already on the list"
+    },
+    {
+      "code": 6031,
+      "name": "NotPrestocksMint",
+      "msg": "Mint authority is not the PreStocks issuer"
+    },
+    {
+      "code": 6032,
+      "name": "InvalidMintAccount",
+      "msg": "Not a Token-2022 mint"
+    },
+    {
+      "code": 6033,
+      "name": "PriceRefMismatch",
+      "msg": "Price reference account does not match owner and mint"
+    },
+    {
+      "code": 6034,
+      "name": "MintListFull",
+      "msg": "Mint list is full (128)"
     }
   ],
   "types": [
@@ -1607,6 +2218,80 @@
       }
     },
     {
+      "name": "MintEntry",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "active",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MintList",
+      "docs": [
+        "Seeds = [\"mint_list\"]. One account for every allowed token.",
+        "Account length is `8 + 1 + 4 + 33 * entries.len()`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "entries",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "MintEntry"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PriceRef",
+      "docs": [
+        "Seeds = [\"price_ref\", owner, mint]. 89 bytes.",
+        "`owner` is at account offset 8 so noir can memcmp the deposit list."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "price_e9",
+            "type": "u64"
+          },
+          {
+            "name": "last_buy_ts",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
       "name": "ProgramConfig",
       "docs": [
         "Seeds = [\"config\"]."
@@ -1641,6 +2326,14 @@
               "No instruction sets it back. Offset 76 in the account (after the discriminator)."
             ],
             "type": "bool"
+          },
+          {
+            "name": "pending_authority",
+            "docs": [
+              "Proposed next authority. The default pubkey means there is no proposal.",
+              "`propose_authority` writes it. `accept_authority` consumes it. Offset 77."
+            ],
+            "type": "pubkey"
           }
         ]
       }
@@ -1679,7 +2372,7 @@
             "type": "pubkey"
           },
           {
-            "name": "weekly_budget_usdc",
+            "name": "daily_budget_usdc",
             "type": "u64"
           },
           {
@@ -1785,7 +2478,7 @@
           {
             "name": "leg_rent_usdc",
             "docs": [
-              "µUSDC of ATA rent reimbursed per leg. Taken from the old 32-byte `reserved`."
+              "µUSDC of ATA rent plus a new `PriceRef`, reimbursed per leg."
             ],
             "type": {
               "array": [
@@ -1795,11 +2488,27 @@
             }
           },
           {
-            "name": "reserved",
+            "name": "exclude_bitmap",
+            "docs": [
+              "Bit i = `MintList.entries[i]` excluded by the user. 128 bits = `MAX_MINT_LIST_LEN`.",
+              "Payload offset 286, account offset 294. Cut from the old `reserved: [u8; 20]`."
+            ],
             "type": {
               "array": [
                 "u8",
-                20
+                16
+              ]
+            }
+          },
+          {
+            "name": "reserved",
+            "docs": [
+              "Payload offset 302, account offset 310."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                4
               ]
             }
           }

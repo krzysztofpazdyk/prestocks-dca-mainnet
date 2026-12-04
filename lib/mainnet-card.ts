@@ -30,6 +30,8 @@ export type MainnetCard = {
   runFeeUsdc: bigint;
   /** µUSDC refunded from the vault for a token account. Zero means no line. */
   legRentUsdc: number[];
+  /** Bit i excludes MintList.entries[i]. Account offset 294. */
+  excludeBitmap: Uint8Array;
 };
 
 function viewOf(data: Uint8Array): DataView {
@@ -98,6 +100,8 @@ export function decodeMainnetCard(data: Uint8Array): MainnetCard {
   const runFeeUsdc = readU64(data, off);
   off += 8;
   const legRentUsdc = [0, 1, 2].map((i) => viewOf(data).getUint32(off + i * 4, true));
+  off += 12;
+  const excludeBitmap = Uint8Array.from(data.subarray(off, off + 16));
   return {
     maxSlippageBps,
     cardVersion,
@@ -114,6 +118,7 @@ export function decodeMainnetCard(data: Uint8Array): MainnetCard {
     legUiMultiplierBits,
     runFeeUsdc,
     legRentUsdc,
+    excludeBitmap,
   };
 }
 

@@ -26,16 +26,20 @@ import {
   type RunSnap,
 } from "../lib/owner-buy";
 import { previewOwnerBuy } from "../lib/owner-buy-flow";
-import { MINTS, USDC_MAINNET_MINT } from "../lib/universe";
+import { USDC_MAINNET_MINT } from "../lib/universe";
+
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
 
 const SOL = "So11111111111111111111111111111111111111112";
 const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
-const POLY = MINTS.Polymarket;
-const SPACEX = MINTS.SpaceX;
-const OPENAI = MINTS.OpenAI;
-const ANTH = MINTS.Anthropic;
-const KALSHI = MINTS.Kalshi;
-const ANDURIL = MINTS.Anduril;
+const POLY = SAMPLE_BY_NAME.Polymarket;
+const SPACEX = SAMPLE_BY_NAME.SpaceX;
+const OPENAI = SAMPLE_BY_NAME.OpenAI;
+const ANTH = SAMPLE_BY_NAME.Anthropic;
+const KALSHI = SAMPLE_BY_NAME.Kalshi;
+const ANDURIL = SAMPLE_BY_NAME.Anduril;
 const OURS = PREDCA_MAINNET_PROGRAM;
 const UNKNOWN = translate("pl", "mainnet.purchaseUnknown");
 const NO_DIRECT = translate("pl", "mainnet.noDirectRoute");
@@ -174,10 +178,8 @@ test("real V1 and V2 responses rewrite every source and destination copy", () =>
     assert.equal(rewritten[layout.destination].isWritable, true);
   }
   // The setup payer is also the route authority, so it stays in the swap accounts.
-  // The System program appears only on the Jupiter ATA setup instruction.
-  const setupOnly = v1.setupInstructions[0].accounts.find(
-    (row: { pubkey: string }) => row.pubkey === "11111111111111111111111111111111",
-  ).pubkey as string;
+  // Jupiter's ATA setup instruction stays out. System program is an account of
+  // owner_buy_leg (the price-ref create), not its own instruction.
   const build = parseJupBuild(mergeQuoteAndSwap(v1.quote, v1), { outputMint: KALSHI, amount: BigInt(1000000) });
   const tx = assembleOwnerBuy({
     owner,
@@ -195,8 +197,10 @@ test("real V1 and V2 responses rewrite every source and destination copy", () =>
     outputMint: KALSHI,
   });
   const ixs = TransactionMessage.decompile(tx.message).instructions;
-  const keys = ixs.flatMap((ix) => ix.keys.map((key) => key.pubkey.toBase58()));
-  assert.equal(keys.includes(setupOnly), false);
+  const buy = ixs.find((ix) => ix.programId.toBase58() === OURS);
+  assert.ok(buy);
+  assert.equal(buy.keys[6]?.pubkey.toBase58(), "11111111111111111111111111111111");
+  assert.equal(ixs.some((ix) => ix.programId.toBase58() === "11111111111111111111111111111111"), false);
   assert.equal(ixs.some((ix) => ix.programId.toBase58() === "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"), false);
   assert.equal(ixs.length, 3);
 });

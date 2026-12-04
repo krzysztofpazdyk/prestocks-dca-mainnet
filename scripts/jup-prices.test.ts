@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { MINTS, REFERENCE_MINTS, XAI_MINT } from "../lib/universe";
+import { REFERENCE_MINTS } from "../lib/universe";
 import {
   JUP_CACHE_KEY,
   checkJump,
@@ -16,6 +16,10 @@ import {
   type JupQuote,
   type JupStorage,
 } from "../lib/jup-prices";
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
+const UNKNOWN_MINT = "11111111111111111111111111111111";
 
 const NOW = Date.parse("2026-10-10T12:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -51,7 +55,7 @@ function bodyFor(
   priceFor: (name: string) => Record<string, unknown> | undefined,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [name, mint] of Object.entries(MINTS)) {
+  for (const [name, mint] of Object.entries(SAMPLE_BY_NAME)) {
     const row = priceFor(name);
     if (row) out[mint] = row;
   }
@@ -60,7 +64,7 @@ function bodyFor(
 
 function quote(partial: Partial<JupQuote> = {}): JupQuote {
   return {
-    mint: MINTS.Anthropic,
+    mint: SAMPLE_BY_NAME.Anthropic,
     name: "Anthropic",
     usdPrice: 100,
     stockPrice: 125,
@@ -127,10 +131,10 @@ test("parse uses usdPrice, keeps 8 mints, ignores prescaled, OURA and xAI", () =
     }
     return liveRow(20, 25);
   });
-  raw[XAI_MINT] = liveRow(999);
+  raw[UNKNOWN_MINT] = liveRow(999);
   raw.OURA111111111111111111111111111111111111 = liveRow(1);
   const quotes = parseJupResponse(raw, NOW);
-  assert.deepEqual(Object.keys(quotes), Object.keys(MINTS));
+  assert.deepEqual(Object.keys(quotes), Object.keys(SAMPLE_BY_NAME));
   assert.equal(quotes.SpaceX.usdPrice, 10);
   assert.notEqual(quotes.SpaceX.usdPrice, 50);
   assert.equal(quotes.SpaceX.stockPrice, 12);
@@ -144,10 +148,10 @@ test("parse uses usdPrice, keeps 8 mints, ignores prescaled, OURA and xAI", () =
 test("missing mint and bad usdPrice become null", () => {
   const quotes = parseJupResponse(
     {
-      [MINTS.Anthropic]: { usdPrice: 0, liquidity: 10, stockData: { price: 10, updatedAt: NOW } },
-      [MINTS.OpenAI]: { usdPrice: -4 },
-      [MINTS.Anduril]: { usdPrice: "abc" },
-      [MINTS.Neuralink]: { usdPrice: null },
+      [SAMPLE_BY_NAME.Anthropic]: { usdPrice: 0, liquidity: 10, stockData: { price: 10, updatedAt: NOW } },
+      [SAMPLE_BY_NAME.OpenAI]: { usdPrice: -4 },
+      [SAMPLE_BY_NAME.Anduril]: { usdPrice: "abc" },
+      [SAMPLE_BY_NAME.Neuralink]: { usdPrice: null },
     },
     NOW,
   );
@@ -156,7 +160,7 @@ test("missing mint and bad usdPrice become null", () => {
   assert.equal(quotes.Anduril.usdPrice, null);
   assert.equal(quotes.Neuralink.usdPrice, null);
   assert.equal(quotes.Kalshi.usdPrice, null);
-  assert.equal(quotes.SpaceX.mint, MINTS.SpaceX);
+  assert.equal(quotes.SpaceX.mint, SAMPLE_BY_NAME.SpaceX);
 });
 
 test("ipo premium is null when stock, age, magnitude, or multiplier disqualifies it", () => {
@@ -247,7 +251,7 @@ test("SpaceX falls back to SPCX, then to no data, and never uses a mint date", (
 
   const undated = parseJupResponse(
     {
-      [MINTS.SpaceX]: liveRow(122.05, 167.16),
+      [SAMPLE_BY_NAME.SpaceX]: liveRow(122.05, 167.16),
       [REFERENCE_MINTS.SpaceX.primary]: {
         usdPrice: 144.46,
         createdAt: "2026-06-01T13:57:48Z",
@@ -261,7 +265,7 @@ test("SpaceX falls back to SPCX, then to no data, and never uses a mint date", (
 
   const boundary = quote({
     name: "SpaceX",
-    mint: MINTS.SpaceX,
+    mint: SAMPLE_BY_NAME.SpaceX,
     usdPrice: 122.05,
     stockPrice: 167.16,
     stockUpdatedAt: NOW,
@@ -291,7 +295,7 @@ test("a fresh OpenAI quote ignores reference fields", () => {
 test("multiplier change is set for a future or <24h effective time", () => {
   const future = parseJupResponse(
     {
-      [MINTS.SpaceX]: liveRow(10, 12, new Date(NOW).toISOString(), {
+      [SAMPLE_BY_NAME.SpaceX]: liveRow(10, 12, new Date(NOW).toISOString(), {
         scaledUiConfig: { newMultiplierEffectiveAt: new Date(NOW + 60_000).toISOString() },
       }),
       [REFERENCE_MINTS.SpaceX.primary]: refRow(12),
@@ -300,7 +304,7 @@ test("multiplier change is set for a future or <24h effective time", () => {
   );
   const recent = parseJupResponse(
     {
-      [MINTS.OpenAI]: liveRow(10, 12, new Date(NOW).toISOString(), {
+      [SAMPLE_BY_NAME.OpenAI]: liveRow(10, 12, new Date(NOW).toISOString(), {
         scaledUiConfig: {
           newMultiplierEffectiveAt: new Date(NOW - 23 * 60 * 60 * 1000).toISOString(),
         },
@@ -310,7 +314,7 @@ test("multiplier change is set for a future or <24h effective time", () => {
   );
   const old = parseJupResponse(
     {
-      [MINTS.OpenAI]: liveRow(10, 12, new Date(NOW).toISOString(), {
+      [SAMPLE_BY_NAME.OpenAI]: liveRow(10, 12, new Date(NOW).toISOString(), {
         scaledUiConfig: {
           newMultiplierEffectiveAt: new Date(NOW - 25 * 60 * 60 * 1000).toISOString(),
         },
@@ -442,16 +446,16 @@ test("price url lists the 8 universe mints, both SpaceX references, and not xAI"
   delete process.env.NEXT_PUBLIC_JUP_PRICE_URL;
   try {
     const url = jupPriceUrl();
-    for (const mint of Object.values(MINTS)) {
+    for (const mint of Object.values(SAMPLE_BY_NAME)) {
       assert.equal(url.split(mint).length, 2, mint);
     }
     assert.equal(url.split(REFERENCE_MINTS.SpaceX.primary).length, 2);
     assert.equal(url.split(REFERENCE_MINTS.SpaceX.backup).length, 2);
     assert.equal(url.split("ids=").length, 2);
-    assert.equal(Object.values(MINTS).includes(REFERENCE_MINTS.SpaceX.primary), false);
-    assert.equal(Object.values(MINTS).includes(REFERENCE_MINTS.SpaceX.backup), false);
-    assert.equal(Object.keys(MINTS).length, 8);
-    assert.equal(url.includes(XAI_MINT), false);
+    assert.equal(Object.values(SAMPLE_BY_NAME).includes(REFERENCE_MINTS.SpaceX.primary), false);
+    assert.equal(Object.values(SAMPLE_BY_NAME).includes(REFERENCE_MINTS.SpaceX.backup), false);
+    assert.equal(Object.keys(SAMPLE_BY_NAME).length, 8);
+    assert.equal(url.includes(UNKNOWN_MINT), false);
     assert.match(url, /^https:\/\/api\.jup\.ag\/price\/v3\?ids=/);
   } finally {
     if (prev === undefined) delete process.env.NEXT_PUBLIC_JUP_PRICE_URL;
@@ -597,7 +601,7 @@ test("a cache older than 7 days is not carried into a partial response", async (
 
 test("low liquidity keeps the price and flags under $20k", () => {
   const thin = parseJupResponse(
-    { [MINTS.Kalshi]: { ...liveRow(4, 5), liquidity: 19_999 } },
+    { [SAMPLE_BY_NAME.Kalshi]: { ...liveRow(4, 5), liquidity: 19_999 } },
     NOW,
   );
   assert.equal(thin.Kalshi.usdPrice, 4);

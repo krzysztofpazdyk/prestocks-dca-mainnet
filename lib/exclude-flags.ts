@@ -1,39 +1,31 @@
 /**
- * On-chain `exclude_flags` bits, same order as `lib/mainnet-mints.mjs`
- * and the program allowlist. Bit 0 is the low bit.
- *
- * 0 SpaceX, 1 Anthropic, 2 Anduril, 3 OpenAI,
- * 4 Neuralink, 5 FigureAI, 6 Kalshi, 7 Polymarket.
- *
- * A mint is excluded when its bit is set or the user prefs name it.
- * Prices are not stored here.
+ * On-chain exclusions are a 16-byte bitmap. Bit i is MintList.entries[i].
+ * User prefs still exclude by name. The obsolete u8 flag is not read.
  */
 
-import { MINTS, nameForMint } from "@/lib/universe";
+import { bitmapWithBit, emptyExcludeBitmap } from "@/lib/mainnet-ix";
+import { isActiveMint, mintForName, nameForMint, walletTokens } from "@/lib/token-registry";
 
-export const EXCLUDE_FLAG_MINTS: readonly string[] = [
-  MINTS.SpaceX,
-  MINTS.Anthropic,
-  MINTS.Anduril,
-  MINTS.OpenAI,
-  MINTS.Neuralink,
-  MINTS.FigureAI,
-  MINTS.Kalshi,
-  MINTS.Polymarket,
-];
+export { bitmapWithBit, emptyExcludeBitmap };
 
 export function normTokenName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, "");
 }
 
-export function excludeBitIndex(mint: string): number {
-  return EXCLUDE_FLAG_MINTS.indexOf(mint);
+export function excludeBit(bitmap: Uint8Array, index: number): boolean {
+  if (index < 0 || index >= 128 || bitmap.length < 16) return false;
+  return (bitmap[index >> 3] & (1 << (index & 7))) !== 0;
 }
 
-export function mintExcludedByFlags(mint: string, flags: number): boolean {
-  const index = excludeBitIndex(mint);
+function indexOfMint(mint: string): number {
+  const found = walletTokens().find((token) => token.mint === mint);
+  return found ? found.index : -1;
+}
+
+export function mintExcludedByBitmap(mint: string, bitmap: Uint8Array): boolean {
+  const index = indexOfMint(mint);
   if (index < 0) return false;
-  return (flags & (1 << index)) !== 0;
+  return excludeBit(bitmap, index);
 }
 
 export function mintExcludedByPrefs(mint: string, prefNames: readonly string[]): boolean {
@@ -43,32 +35,32 @@ export function mintExcludedByPrefs(mint: string, prefNames: readonly string[]):
   return prefNames.some((pref) => normTokenName(pref) === want);
 }
 
-/** On-chain bit or a user preference. Either one excludes the mint. */
+/** Bitmap bit or a user preference. Either one excludes the mint. */
 export function mintExcluded(
   mint: string,
-  flags: number,
+  bitmap: Uint8Array,
   prefNames: readonly string[],
 ): boolean {
-  return mintExcludedByFlags(mint, flags) || mintExcludedByPrefs(mint, prefNames);
+  return mintExcludedByBitmap(mint, bitmap) || mintExcludedByPrefs(mint, prefNames);
 }
 
 /**
- * First three ranked names that are still allowed.
- * An excluded name is skipped, so the next name can fill the trio.
+ * First three ranked names that are still active and allowed.
+ * An excluded or retired name is skipped.
  */
 export function proposeMainnetTrio(
   rankedNames: readonly string[],
-  flags: number,
+  bitmap: Uint8Array,
   prefNames: readonly string[],
 ): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const name of rankedNames) {
-    const mint = MINTS[name];
-    if (!mint || seen.has(mint)) continue;
-    if (mintExcluded(mint, flags, prefNames)) continue;
+    const mint = mintForName(name);
+    if (!mint || !isActiveMint(mint) || seen.has(mint)) continue;
+    if (mintExcluded(mint, bitmap, prefNames)) continue;
     seen.add(mint);
-    out.push(name);
+    out.push(nameForMint(mint) ?? name);
     if (out.length === 3) break;
   }
   return out;

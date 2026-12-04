@@ -95,8 +95,8 @@ test("the xAI exclusion sentence is gone and xAI stays excluded", () => {
   assert.match(settingsSrc, /userExclusions\(/);
 });
 
-test("v6.0.5 stays on the profit/loss section", () => {
-  assert.equal(APP_VERSION, "6.0.5");
+test("v6.0.6 stays on the profit/loss section", () => {
+  assert.equal(APP_VERSION, "6.0.6");
   const pnl = overviewSrc.slice(
     overviewSrc.indexOf("function PnlSection"),
     overviewSrc.indexOf("function PositionsCard"),

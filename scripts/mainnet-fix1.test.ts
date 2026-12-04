@@ -20,15 +20,20 @@ import { tokenAtaRentLamports, TOKEN_2022_ATA_SPACE } from "../lib/rent-quote";
 import { uiMultiplierFromMintAccount } from "../lib/scaled-ui";
 import { friendlyAutoBuyError } from "../lib/auto-buy-error";
 import { translate } from "../lib/i18n";
-import { MINTS, USDC_MAINNET_MINT, type RankResult } from "../lib/universe";
+import { USDC_MAINNET_MINT, type RankResult } from "../lib/universe";
+
 import { APP_VERSION } from "../lib/app-version";
+import { bitmapWithBit, emptyExcludeBitmap } from "../lib/mainnet-ix";
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
 
 const ROUTE_V2 = Uint8Array.from([187, 100, 250, 204, 49, 196, 175, 20]);
 const BUY_LEG_DISC = Uint8Array.from([145, 168, 142, 201, 54, 25, 100, 188]);
-const ANTH = MINTS.Anthropic;
-const OPENAI = MINTS.OpenAI;
-const SPACEX = MINTS.SpaceX;
-const KALSHI = MINTS.Kalshi;
+const ANTH = SAMPLE_BY_NAME.Anthropic;
+const OPENAI = SAMPLE_BY_NAME.OpenAI;
+const SPACEX = SAMPLE_BY_NAME.SpaceX;
+const KALSHI = SAMPLE_BY_NAME.Kalshi;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -101,7 +106,7 @@ function prices(names: readonly string[], value: number | null = 2): Record<stri
 }
 
 test("mainnet USDC is the canonical mint and devnet keeps the mock hint", () => {
-  assert.equal(APP_VERSION, "6.0.5");
+  assert.equal(APP_VERSION, "6.0.6");
   const mainnet = {
     NEXT_PUBLIC_CLUSTER: "mainnet",
     NEXT_PUBLIC_USDC_MINT: MOCK_USDC_MINT,
@@ -121,7 +126,7 @@ test("buy guards reject a missing acknowledgement, a missing price, and an exclu
   const base = {
     priceSource: "live",
     pricesByName: prices(names),
-    excludeFlags: 0,
+    excludeBitmap: emptyExcludeBitmap(),
     prefNames: [] as string[],
     requestedNames: names,
     mode: "buy" as const,
@@ -147,8 +152,8 @@ test("buy guards reject a missing acknowledgement, a missing price, and an exclu
 });
 
 test("Kalshi on-chain flag drops Kalshi from the trio and from a new buy", () => {
-  const flags = 1 << 6;
-  assert.equal(flags, 64);
+  const flags = bitmapWithBit(emptyExcludeBitmap(), 5, true);
+  assert.equal(flags[0], 32);
   const ranked = ["Anthropic", "OpenAI", "Kalshi", "Anduril", "SpaceX"];
   const trio = proposeMainnetTrio(ranked, flags, []);
   assert.deepEqual(trio, ["Anthropic", "OpenAI", "Anduril"]);
@@ -157,7 +162,7 @@ test("Kalshi on-chain flag drops Kalshi from the trio and from a new buy", () =>
     riskAck: true,
     priceSource: "live",
     pricesByName: prices([...ranked, "Neuralink"]),
-    excludeFlags: flags,
+    excludeBitmap: flags,
     prefNames: [],
     requestedNames: ["Kalshi", "OpenAI", "SpaceX"],
     mode: "buy",
@@ -169,7 +174,7 @@ test("Kalshi on-chain flag drops Kalshi from the trio and from a new buy", () =>
     riskAck: true,
     priceSource: "cache",
     pricesByName: prices(trio),
-    excludeFlags: flags,
+    excludeBitmap: flags,
     prefNames: [],
     requestedNames: trio,
     mode: "buy",
@@ -187,7 +192,7 @@ test("retry uses the open run mints and only the free leg", async () => {
     riskAck: true,
     priceSource: "live",
     pricesByName: prices(["Kalshi", "OpenAI", "SpaceX", "Anthropic", "Anduril", "Neuralink"]),
-    excludeFlags: 0,
+    excludeBitmap: emptyExcludeBitmap(),
     prefNames: [],
     requestedNames: ["Anthropic", "Anduril", "Neuralink"],
     mode: "retry",

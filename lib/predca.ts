@@ -42,6 +42,7 @@ const PREDCA_ERROR_CODES = [
   6000, 6001, 6002, 6003, 6004, 6005, 6006, 6007,
   6008, 6009, 6010, 6011, 6012, 6013, 6014, 6015,
   6016, 6017, 6018, 6019, 6020, 6021, 6022, 6023,
+  6029, 6030, 6031, 6032, 6033, 6034,
 ] as const;
 
 /** Polish program sentences. Values come from i18n so the wording stays one place. */
@@ -267,6 +268,8 @@ export type UserConfigData = {
   legacy?: boolean;
   card?: UserCard;
   mainnet?: import("@/lib/mainnet-card").MainnetCard;
+  /** 16-byte exclusion bitmap. Missing on accounts that are not the mainnet card. */
+  excludeBitmap?: Uint8Array;
 };
 
 export type RunRecordData = {
@@ -369,6 +372,7 @@ export async function fetchUserConfig(
     legacy: decoded.legacy,
     card: decoded.card,
     mainnet: decoded.mainnet,
+    excludeBitmap: decoded.excludeBitmap,
   };
 }
 

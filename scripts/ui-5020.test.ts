@@ -21,7 +21,7 @@ const HEADER_H1 =
   '<h1 className="text-xs uppercase tracking-[0.2em] text-[#a78bfa]">';
 
 test("v5.0.23 stays on the profit/loss section", () => {
-  assert.equal(APP_VERSION, "6.0.5");
+  assert.equal(APP_VERSION, "6.0.6");
   const pnlFn = overviewSrc.slice(
     overviewSrc.indexOf("function PnlSection"),
     overviewSrc.indexOf("function PositionsCard"),
@@ -34,8 +34,8 @@ test("predca title is the DCA account label and neighbouring labels stay", () =>
   assert.equal(translate("pl", "predca.title"), "Twoje konto DCA");
   assert.equal(translate("en", "predca.title"), "Your DCA account");
   assert.match(overviewSrc, /\{t\("predca\.title"\)\}/);
-  assert.equal(translate("pl", "predca.budget"), "Budżet tygodniowy");
-  assert.equal(translate("en", "predca.budget"), "Weekly budget");
+  assert.equal(translate("pl", "predca.budget"), "Budżet dzienny");
+  assert.equal(translate("en", "predca.budget"), "Daily budget");
   assert.equal(translate("pl", "predca.vault"), "Vault");
   assert.equal(translate("en", "predca.vault"), "Vault");
   assert.equal(translate("pl", "settings.saveOnChain"), "Zapisz budżet on-chain");

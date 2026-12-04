@@ -15,7 +15,12 @@ import {
   Transaction,
   type TransactionInstruction,
 } from "@solana/web3.js";
-import { transactionFromInstructions } from "@/lib/buy-ata";
+import { LEGACY_TX_PACKET_BYTES, legacyPacketBytes, transactionFromInstructions } from "@/lib/buy-ata";
+import {
+  batchesOf,
+  closePriceRefInstruction,
+  withRemainingAccounts,
+} from "@/lib/price-ref";
 import { translate } from "@/lib/i18n";
 import type { Locale } from "@/lib/locale-store";
 import { formatGrouped } from "@/lib/number-format";
@@ -382,10 +387,37 @@ export type WithdrawAllDeps = {
   close: boolean;
   amountRaw?: bigint;
   locale?: Locale;
+  /** Mainnet price-reference accounts. Empty on devnet and on a plain withdraw. */
+  priceRefs?: PublicKey[];
   send: (instructions: TransactionInstruction[]) => Promise<string>;
   getLatestBlockhash: () => Promise<string>;
   onRetry?: (message: string) => void;
 };
+
+/**
+ * Put as many price-reference accounts as fit on the last instruction.
+ * The rest are closed first, in batches of 8, and are not resent on retry.
+ */
+export function partitionPriceRefs(
+  instructions: readonly TransactionInstruction[],
+  feePayer: PublicKey,
+  blockhash: string,
+  refs: readonly PublicKey[],
+): { inline: PublicKey[]; overflow: PublicKey[] } {
+  if (instructions.length === 0 || refs.length === 0) {
+    return { inline: [], overflow: [...refs] };
+  }
+  const inline: PublicKey[] = [];
+  for (const ref of refs) {
+    const trial = instructions.map((ix, index) =>
+      index === instructions.length - 1 ? withRemainingAccounts(ix, [...inline, ref]) : ix,
+    );
+    const bytes = legacyPacketBytes(transactionFromInstructions(trial, feePayer, blockhash));
+    if (bytes <= LEGACY_TX_PACKET_BYTES) inline.push(ref);
+    else break;
+  }
+  return { inline, overflow: refs.slice(inline.length) };
+}
 
 export type WithdrawAllResult = {
   signature: string;
@@ -451,9 +483,34 @@ export async function withdrawAllFlow(
 ): Promise<WithdrawAllResult> {
   const locale = deps.locale ?? "pl";
   const close = deps.close === true;
+  const refs = close ? (deps.priceRefs ?? []) : [];
+  let overflowSent = false;
+  const sendPlanned = async (planned: WithdrawAllPlanOk): Promise<string> => {
+    if (refs.length === 0) return deps.send(planned.instructions);
+    const blockhash = planned.tx.recentBlockhash;
+    if (!blockhash) throw new Error("Withdraw plan is missing a blockhash");
+    const split = partitionPriceRefs(
+      planned.instructions,
+      deps.owner,
+      blockhash,
+      refs,
+    );
+    if (!overflowSent && split.overflow.length > 0) {
+      for (const batch of batchesOf(split.overflow)) {
+        await deps.send(
+          batch.map((priceRef) => closePriceRefInstruction(deps.program.programId, deps.owner, priceRef)),
+        );
+      }
+      overflowSent = true;
+    }
+    const instructions = planned.instructions.map((ix, index) =>
+      index === planned.instructions.length - 1 ? withRemainingAccounts(ix, split.inline) : ix,
+    );
+    return deps.send(instructions);
+  };
   const first = await planOrThrow(deps, deps.amountRaw);
   try {
-    const signature = await deps.send(first.instructions);
+    const signature = await sendPlanned(first);
     return { signature, retried: false, raw: first.raw, close };
   } catch (err) {
     if (!isBalanceRaceError(err, close)) {
@@ -463,7 +520,7 @@ export async function withdrawAllFlow(
     deps.onRetry?.(retryMessage);
     const second = await planOrThrow(deps, deps.amountRaw);
     try {
-      const signature = await deps.send(second.instructions);
+      const signature = await sendPlanned(second);
       return {
         signature,
         retried: true,

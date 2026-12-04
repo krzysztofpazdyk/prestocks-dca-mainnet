@@ -46,11 +46,15 @@ import {
 } from "../lib/owner-buy";
 import { previewOwnerBuy } from "../lib/owner-buy-flow";
 import { readWithdrawSnapshot } from "../lib/withdraw-all";
-import { MINTS, USDC_MAINNET_MINT } from "../lib/universe";
+import { USDC_MAINNET_MINT } from "../lib/universe";
 
-const ANTH = MINTS.Anthropic;
-const OPENAI = MINTS.OpenAI;
-const SPACEX = MINTS.SpaceX;
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
+
+const ANTH = SAMPLE_BY_NAME.Anthropic;
+const OPENAI = SAMPLE_BY_NAME.OpenAI;
+const SPACEX = SAMPLE_BY_NAME.SpaceX;
 const ROUTE_V2 = Uint8Array.from([187, 100, 250, 204, 49, 196, 175, 20]);
 
 function read(rel: string): string {

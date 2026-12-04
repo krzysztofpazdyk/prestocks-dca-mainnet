@@ -40,8 +40,8 @@ const samples: Array<{ name: string; raw: string; pl: string; en: string }> = [
   {
     name: "predca too soon by hex",
     raw: "custom program error: 0x1778",
-    pl: "Za wcześnie: odczekaj 7 dni od ostatniego zakupu (TooSoon).",
-    en: "Too soon. Wait 7 days since the last purchase.",
+    pl: "Za wcześnie na kolejny zakup (TooSoon).",
+    en: "Too soon since the last purchase (TooSoon).",
   },
   {
     name: "wallet rejected",
@@ -106,8 +106,8 @@ const samples: Array<{ name: string; raw: string; pl: string; en: string }> = [
   {
     name: "keeper spend limit",
     raw: "Spending limit exceeded; execute_buy_v2 blocked: weekly budget $150 > max_usd $100",
-    pl: "Budżet tygodniowy przekracza limit wydatków automatu zakupów.",
-    en: "The weekly budget is above the auto-buy service spending limit.",
+    pl: "Budżet dzienny przekracza limit wydatków automatu zakupów.",
+    en: "The daily budget is above the auto-buy service spending limit.",
   },
 ];
 

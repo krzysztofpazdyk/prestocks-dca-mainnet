@@ -26,6 +26,7 @@ import {
   type KeeperMode,
   type KeeperRunResult,
   type LastPass,
+  type PriceLimitEntry,
 } from "@/lib/keeper-client";
 import { rankPrefsForApi, readRankPrefs } from "@/lib/rank-prefs";
 import { DEFAULT_SETTINGS, type JevRank } from "@/lib/mock-data";
@@ -106,6 +107,8 @@ export type AutoWeeklyBuyApi = {
   fees: PurchaseFeeRow[];
   /** Last automatic attempt from public status. Null when the read has none. */
   lastPass: LastPass | null;
+  /** Price-limit alerts from public status. Empty when the keeper cleared them. */
+  priceLimits: Record<string, PriceLimitEntry>;
 };
 
 const AutoWeeklyBuyContext = createContext<AutoWeeklyBuyApi | null>(null);
@@ -150,6 +153,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
   const [feeEnabled, setFeeEnabled] = useState(false);
   const [fees, setFees] = useState<PurchaseFeeRow[]>([]);
   const [lastPass, setLastPass] = useState<LastPass | null>(null);
+  const [priceLimits, setPriceLimits] = useState<Record<string, PriceLimitEntry>>({});
 
   const ownerKey = publicKey?.toBase58() ?? null;
   // These eight follow the latest render. The copy is a layout effect, so
@@ -243,6 +247,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       setFeeEnabled(false);
       setFees([]);
       setLastPass(null);
+      setPriceLimits({});
     }
     if (ownerChanged) {
       markStatusResolved(false);
@@ -270,8 +275,10 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
         setFeeEnabled(st.feeEnabled === true);
         setFees(st.fees ?? []);
         setLastPass(st.lastPass ?? null);
+        setPriceLimits(st.priceLimits ?? {});
       } else {
         setLastPass(null);
+        setPriceLimits({});
       }
       // An enable/disable that started after this read owns the switch.
       if (enabledEpochRef.current !== seenAt) {
@@ -775,8 +782,10 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       setFeeEnabled(st.feeEnabled === true);
       setFees(st.fees ?? []);
       setLastPass(st.lastPass ?? null);
+      setPriceLimits(st.priceLimits ?? {});
     } else {
       setLastPass(null);
+      setPriceLimits({});
     }
     const runMarker = keeperRunMarker(st);
     if (runMarker && runMarker !== seenKeeperRunRef.current) {
@@ -1040,6 +1049,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       feeEnabled,
       fees,
       lastPass,
+      priceLimits,
     }),
     [
       enabled,
@@ -1059,6 +1069,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       feeEnabled,
       fees,
       lastPass,
+      priceLimits,
     ],
   );
 }

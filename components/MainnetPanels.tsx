@@ -15,8 +15,10 @@ import { getBuyPreview, subscribeBuyPreview } from "@/lib/buy-preview-store";
 import { lamportsToSol, onboardingRent, type OnboardingRent } from "@/lib/rent-quote";
 import { readRiskAck, riskAckRevision, subscribeRiskAck, writeRiskAck } from "@/lib/risk-ack";
 import { useI18n } from "@/lib/i18n";
-import { MINTS, nameForMint } from "@/lib/universe";
+import { nameForMint } from "@/lib/universe";
 import { usePredca } from "@/lib/hooks/usePredca";
+import { useTokenRegistry } from "@/lib/hooks/useTokenRegistry";
+import { PriceLimitNotice } from "@/components/PriceLimitNotice";
 
 function solText(lamports: number | null): string {
   if (lamports == null) return "…";
@@ -32,6 +34,7 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
   const isClient = useIsClient();
   const riskRev = useSyncExternalStore(subscribeRiskAck, riskAckRevision, () => 0);
   const auto = useAutoWeeklyBuy();
+  const registry = useTokenRegistry();
   const [rent, setRent] = useState<OnboardingRent | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -202,8 +205,12 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
           {t("mainnet.activate")}
         </h2>
         <p className="mb-2 text-sm leading-relaxed text-[#e8eef5]">{t("mainnet.feeDisclosure")}</p>
+        {registry.status !== "ready" ? (
+          <p className="mb-2 text-sm text-[#fbbf24]">{t("tokens.listUnavailable")}</p>
+        ) : null}
         <div className="flex flex-wrap gap-2">
-          {Object.keys(MINTS).map((name) => {
+          {registry.tokens.filter((token) => token.active).map((token) => {
+            const name = token.name;
             const on = picked.includes(name);
             return (
               <button
@@ -291,6 +298,9 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
                       {line.ataRentLamports > 0
                         ? ` · ${t("mainnet.ataRent")}: ${solText(line.ataRentLamports)} SOL`
                         : ""}
+                      {(line.priceRefRentLamports ?? 0) > 0
+                        ? ` · ${t("mainnet.priceRefRent")}: ${solText(line.priceRefRentLamports ?? 0)} SOL`
+                        : ""}
                     </p>
                     <p className="text-xs leading-relaxed text-[#c5cedb]">{line.feeText}</p>
                   </>
@@ -354,6 +364,12 @@ export function MainnetPanels({ owner }: { owner: string | null }) {
                     <li key={id}>
                       {nameForMint(id) ?? id}: {price != null ? `${price.toFixed(4)} USD` : "—"} · {origin}
                       {!autoView.partialHeadline && card.runStatus === 3 ? ` · ${t("mainnet.partial")}` : ""}
+                      <PriceLimitNotice
+                        mint={id}
+                        name={nameForMint(id)}
+                        entry={auto.priceLimits[id]}
+                        locale={lang}
+                      />
                     </li>
                   );
                 })

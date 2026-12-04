@@ -5,7 +5,8 @@
  */
 
 import { canonicalName } from "@/lib/jup-prices";
-import { MINTS, NEAR_IPO_NAMES, type PrestocksProduct } from "@/lib/universe";
+import { activeTokens, nameForMint, tokenByCanonical } from "@/lib/token-registry";
+import { NEAR_IPO_NAMES, type PrestocksProduct } from "@/lib/universe";
 
 export const COMPANY_DATA_KEY = "noir3.prestocks.companyData.v1";
 /** Company-data freshness. Not a purchase-run window. */
@@ -50,11 +51,6 @@ type MemoryStore = {
 
 const IPO_STATUSES: readonly IpoStatus[] = ["listed", "announced", "rumored", "none"];
 
-const NAME_BY_CANON = new Map<string, string>();
-for (const name of Object.keys(MINTS)) {
-  NAME_BY_CANON.set(canonicalName(name), name);
-}
-
 const SERVER_SNAP: CompanySnap = { byName: {}, readAt: 0 };
 
 let cachedRaw: string | null | undefined;
@@ -63,7 +59,7 @@ const listeners = new Set<() => void>();
 
 export function displayMintName(name: unknown): string | null {
   if (typeof name !== "string" || !name.trim()) return null;
-  return NAME_BY_CANON.get(canonicalName(name)) ?? null;
+  return tokenByCanonical(name)?.name ?? null;
 }
 
 function httpsSource(raw: unknown): string | null {
@@ -179,12 +175,12 @@ function lookup(
 }
 
 export function companyDataFromProducts(
-  products: ReadonlyArray<{ name?: string }>,
+  products: ReadonlyArray<{ name?: string; mint?: string }>,
   now: number,
 ): Record<string, CompanyData> {
   const out: Record<string, CompanyData> = {};
   for (const product of products) {
-    const display = displayMintName(product.name);
+    const display = (product.mint ? nameForMint(product.mint) : null) ?? displayMintName(product.name);
     if (!display) continue;
     const rec = normalizeCompanyData(product, now);
     if (!rec) continue;
@@ -319,7 +315,7 @@ export function toggleAvailability(
   byName: Record<string, CompanyData>,
   now: number,
 ): CompanyAvailability {
-  const names = Object.keys(MINTS);
+  const names = activeTokens().map((token) => token.name);
   return {
     buyDespiteIpo: bucketFor(names, byName, now, (data) => data.ipoStatus != null),
     deadlinesUnimportant: bucketFor(

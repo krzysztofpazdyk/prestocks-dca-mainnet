@@ -173,7 +173,7 @@ Jeden przycisk **Select Wallet** otwiera listę: Phantom, Solflare i — gdy ust
 
 Sieć portfela jest równa `NEXT_PUBLIC_CLUSTER`: `mainnet` → `solana:mainnet`, w każdym innym przypadku (także brak zmiennej) → `solana:devnet`. Aplikacja nigdy nie wybiera mainnetu sama.
 
-## Mainnet (6.0.5)
+## Mainnet (6.0.6)
 
 **Wypłać wszystko** to jedna transakcja: najpierw `createAssociatedTokenAccountIdempotent` dla ATA USDC właściciela (klasyczny Token), potem `withdraw_usdc` na dokładny stan vaulta ze świeżego odczytu RPC, opcjonalnie `close_user` na końcu. Przed podpisem jest blokada SOL (opłata z `getFeeForMessage`, rent ATA z `getMinimumBalanceForRentExemption`, gdy ATA brakuje). Gdy saldo vaulta zmieni się w locie (`InsufficientVault` / `VaultNotEmpty`), odczyt i transakcja są ponawiane dokładnie raz. Ta ścieżka nie woła keepera ani API. Tokeny PreStocks są już w portfelu — wypłata dotyczy tylko USDC. Wypłata, zamknięcie konta i wpłata nie czytają flagi `beta` i nie zależą od trybu.
 

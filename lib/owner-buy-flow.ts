@@ -16,6 +16,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
+import { PRICE_REF_RENT_LAMPORTS } from "@/lib/rent-quote";
 import { PRICE_UNAVAILABLE_EN, PRICE_UNAVAILABLE_PL } from "@/lib/disclosures";
 import { translate } from "@/lib/i18n";
 import { RUN_STATUS_PARTIAL } from "@/lib/mainnet-card";
@@ -113,6 +114,8 @@ export type OwnerBuyDeps = {
   usdPrices?: Record<string, number | null>;
   ataExists?: Record<string, boolean>;
   ataRentLamports?: number;
+  /** False when the price-reference account is missing. Omitted keeps the old preview. */
+  priceRefExists?: Record<string, boolean>;
   networkFeeLamports?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -539,6 +542,15 @@ function orderedPreview(prepared: PreparedLeg[], skipped: BuyPreviewLine[]): Buy
   return [...prepared.map((row) => row.preview), ...skipped].sort((a, b) => a.leg - b.leg);
 }
 
+/** A message that cannot be serialized is over the packet limit, not an RPC failure. */
+function packetFits(tx: VersionedTransaction): boolean {
+  try {
+    return txPacketBytes(tx) <= PACKET_LIMIT;
+  } catch {
+    return false;
+  }
+}
+
 async function withLookupTables(build: JupBuild, deps: OwnerBuyDeps): Promise<JupBuild> {
   if (Object.keys(build.lookupTables).length > 0 || build.lookupTableAddresses.length === 0) return build;
   if (!deps.loadLookupTables) return build;
@@ -619,7 +631,7 @@ function makeLoader(
       if (!missingAta) {
         try {
           const bare = assembleOwnerBuy({ ...base, createAta: false });
-          if (txPacketBytes(bare) <= PACKET_LIMIT) {
+          if (packetFits(bare)) {
             chosen = { build, tx: bare, ataTx: null, ataFirst: false };
             break;
           }
@@ -634,14 +646,14 @@ function makeLoader(
       } catch {
         withAta = null;
       }
-      if (withAta && txPacketBytes(withAta) <= PACKET_LIMIT) {
+      if (withAta && packetFits(withAta)) {
         chosen = { build, tx: withAta, ataTx: null, ataFirst: false };
         break;
       }
       try {
         const bare = assembleOwnerBuy({ ...base, createAta: false });
         const ataTx = ataOnlyTx(deps.owner, mint, hash);
-        if (txPacketBytes(bare) <= PACKET_LIMIT && txPacketBytes(ataTx) <= PACKET_LIMIT) {
+        if (packetFits(bare) && packetFits(ataTx)) {
           // Do not simulate the buy until the ATA exists. The bare packet is not sent.
           chosen = { build, tx: bare, ataTx, ataFirst: true };
           break;
@@ -705,6 +717,8 @@ function makeLoader(
         usdPrice: deps.usdPrices?.[mint] ?? null,
         networkFeeLamports: deps.networkFeeLamports ?? 5_000,
         ataRentLamports: missingAta ? (deps.ataRentLamports ?? 0) : 0,
+        priceRefRentLamports:
+          deps.priceRefExists?.[mint] === false ? PRICE_REF_RENT_LAMPORTS : 0,
         locale,
       }),
     };

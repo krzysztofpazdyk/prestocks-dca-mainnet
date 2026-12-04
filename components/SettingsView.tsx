@@ -72,6 +72,9 @@ import {
 import { useAutoWeeklyBuy } from "@/lib/hooks/useAutoWeeklyBuy";
 import { useBeta } from "@/lib/hooks/useBeta";
 import { BetaBanner } from "@/components/BetaBanner";
+import { DepositsSection } from "@/components/DepositsSection";
+import { ExclusionToggles } from "@/components/ExclusionToggles";
+import { MintAdminPanel } from "@/components/MintAdminPanel";
 import {
   autoBudgetOverCap,
   betaMaxUsdLabel,
@@ -592,6 +595,7 @@ export function SettingsView() {
           placeholder="OpenAI, Kalshi"
           className="w-full rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-sm outline-none focus:border-[#a78bfa66] disabled:opacity-40"
         />
+        <ExclusionToggles />
       </label>
 
       <div className="space-y-3 rounded-lg border border-[#1e2633] bg-[#141820] p-5">
@@ -666,6 +670,9 @@ export function SettingsView() {
               <span className="text-[11px] uppercase tracking-[0.15em] text-[#8b95a8]">
                 {t("settings.weeklyAmount")}
               </span>
+              {beta !== false ? (
+                <p className="text-xs text-[#fbbf24]">{t("budget.betaHour")}</p>
+              ) : null}
               <input
                 type="text"
                 inputMode="decimal"
@@ -913,6 +920,9 @@ export function SettingsView() {
               </div>
             </div>
           ) : null}
+
+      <DepositsSection />
+      <MintAdminPanel />
 
       <section className="space-y-3 rounded-lg border border-[#2dd4bf33] bg-[#141820] p-5">
             <div className="flex items-center justify-between gap-2">

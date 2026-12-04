@@ -8,13 +8,18 @@ import {
   deadlineInvalidFromMetrics,
   summarizePremiumSource,
 } from "../lib/prestocks";
-import { MINTS, REFERENCE_MINTS, XAI_MINT } from "../lib/universe";
+import { REFERENCE_MINTS } from "../lib/universe";
+
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
+const UNKNOWN_MINT = "11111111111111111111111111111111";
 
 const NOW = Date.parse("2026-10-10T12:00:00Z");
 
 function quotes(usd: number, stock: number, updatedAt = NOW - 3_600_000): Record<string, JupQuote> {
   const raw: Record<string, unknown> = {};
-  for (const mint of Object.values(MINTS)) {
+  for (const mint of Object.values(SAMPLE_BY_NAME)) {
     raw[mint] = {
       usdPrice: usd,
       liquidity: 80_000,
@@ -27,15 +32,15 @@ function quotes(usd: number, stock: number, updatedAt = NOW - 3_600_000): Record
 test("buildProducts prefers jupiter stock premium and ignores OURA and xAI", () => {
   const products = buildProducts(
     [
-      { splMint: MINTS.Anthropic, tokenPrice: 90, marketCapUSD: 12 },
+      { splMint: SAMPLE_BY_NAME.Anthropic, tokenPrice: 90, marketCapUSD: 12 },
       { splMint: "oura-mint-not-in-universe", tokenPrice: 5, name: "OURA" },
-      { splMint: XAI_MINT, tokenPrice: 9, name: "xAI" },
+      { splMint: UNKNOWN_MINT, tokenPrice: 9, name: "xAI" },
     ],
     quotes(80, 100),
     NOW,
   );
   assert.equal(products.length, 8);
-  assert.equal(products.some((p) => p.name === "OURA" || p.name === "xAI" || p.mint === XAI_MINT), false);
+  assert.equal(products.some((p) => p.name === "OURA" || p.name === "xAI" || p.mint === UNKNOWN_MINT), false);
   const anth = products.find((p) => p.name === "Anthropic");
   assert.ok(anth);
   assert.equal(anth.token_price_usd, 80);
@@ -60,8 +65,8 @@ test("metrics expiry dates become deadline_at and expire vs now", () => {
 
   const products = buildProducts(
     [
-      { splMint: MINTS.Kalshi, expires_at: "2027-03-12T23:59:00Z" },
-      { splMint: MINTS.OpenAI, deadline: "2026-01-01T00:00:00Z" },
+      { splMint: SAMPLE_BY_NAME.Kalshi, expires_at: "2027-03-12T23:59:00Z" },
+      { splMint: SAMPLE_BY_NAME.OpenAI, deadline: "2026-01-01T00:00:00Z" },
     ],
     quotes(80, 100),
     NOW,
@@ -135,7 +140,7 @@ test("fresh SpaceX stockData without a reference token is not a live premium", (
 test("SpaceX mark is the SPCXx token price, and a stale primary uses SPCX", () => {
   const freshAt = new Date(NOW - 3_600_000).toISOString();
   const raw: Record<string, unknown> = {};
-  for (const [name, mint] of Object.entries(MINTS)) {
+  for (const [name, mint] of Object.entries(SAMPLE_BY_NAME)) {
     raw[mint] = {
       usdPrice: name === "SpaceX" ? 122.05 : 80,
       liquidity: 80_000,

@@ -5,7 +5,11 @@ import { rankResultFromProxy } from "../lib/dca-api";
 import { emptyJupPrices, JUP_CACHE_KEY, parseJupResponse } from "../lib/jup-prices";
 import { dcaApiBase, LS_XAI } from "../lib/keys";
 import { fetchPrestocksProducts } from "../lib/prestocks";
-import { MINTS, REFERENCE_MINTS, type PrestocksProduct } from "../lib/universe";
+import { REFERENCE_MINTS, type PrestocksProduct } from "../lib/universe";
+
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
 
 test("Grok in the label follows the pipeline, not a stored xAI key", () => {
   const previous = globalThis.localStorage;
@@ -80,10 +84,10 @@ test("Grok in the label follows the pipeline, not a stored xAI key", () => {
 });
 
 function sampleProducts() {
-  return Object.keys(MINTS).slice(0, 3).map((name) => ({
+  return Object.keys(SAMPLE_BY_NAME).slice(0, 3).map((name) => ({
     name,
     symbol: name.toUpperCase(),
-    mint: MINTS[name],
+    mint: SAMPLE_BY_NAME[name],
     token_price_usd: 2,
     mark_price_usd: null,
     premium_pct: 0,
@@ -121,7 +125,7 @@ test("product fetch skips dead hosts off localhost and calls Jupiter once", asyn
     calls.length = 0;
     const prices = emptyJupPrices(1_700_000_000_000);
     const offHost = await fetchPrestocksProducts(prices);
-    assert.equal(offHost.products.length, 3);
+    assert.equal(offHost.products.length, 8);
     assert.equal(calls.some((url) => url.includes("/api/prestocks/live/")), false);
     assert.equal(calls.some((url) => url.includes("prestocks.com")), false);
     assert.equal(calls.filter((url) => url.includes("/prestocks/products")).length, 1);
@@ -161,7 +165,7 @@ function hostedProduct(name: string, nearIpo: boolean): PrestocksProduct {
   return {
     name,
     symbol: name.toUpperCase(),
-    mint: MINTS[name] ?? "",
+    mint: SAMPLE_BY_NAME[name] ?? "",
     token_price_usd: 2,
     mark_price_usd: null,
     premium_pct: null,
@@ -192,7 +196,7 @@ test("hosted products do not keep a server near-IPO flag", async () => {
         origin: "https://krzysztofpazdyk.github.io",
       },
     } as Window;
-    const products = Object.keys(MINTS).map((name) =>
+    const products = Object.keys(SAMPLE_BY_NAME).map((name) =>
       hostedProduct(name, name === "SpaceX"),
     );
     globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -211,7 +215,7 @@ test("hosted products do not keep a server near-IPO flag", async () => {
 function jupPrices(now: number) {
   const freshAt = new Date(now - 3_600_000).toISOString();
   const raw: Record<string, unknown> = {};
-  for (const [name, mint] of Object.entries(MINTS)) {
+  for (const [name, mint] of Object.entries(SAMPLE_BY_NAME)) {
     raw[mint] = {
       usdPrice: 80,
       liquidity: 80_000,
@@ -356,7 +360,7 @@ test("jupiter alone lists the eight names, and no jupiter or cache is an empty e
     } as Window;
     const soon = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
     const checked = new Date().toISOString();
-    const products = Object.keys(MINTS).map((name) => {
+    const products = Object.keys(SAMPLE_BY_NAME).map((name) => {
       const row = hostedProduct(name, name === "SpaceX");
       if (name !== "Kalshi") return row;
       return {

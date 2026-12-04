@@ -7,7 +7,11 @@ import { purchaseDisabledReasonKey } from "../lib/purchase-reason";
 import type { ProductsFetchResult } from "../lib/prestocks";
 import { runRankingNow } from "../lib/ranking";
 import { resetRuntimeConfigForTests } from "../lib/runtime-config";
-import { MINTS, type PrestocksProduct } from "../lib/universe";
+import { type PrestocksProduct } from "../lib/universe";
+
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
 
 const UNAVAILABLE = "Ranking Jeva jest teraz niedostępny";
 
@@ -15,7 +19,7 @@ function product(name: string): PrestocksProduct {
   return {
     name,
     symbol: name.toUpperCase(),
-    mint: MINTS[name] ?? "",
+    mint: SAMPLE_BY_NAME[name] ?? "",
     token_price_usd: 2,
     mark_price_usd: 2,
     premium_pct: 0,

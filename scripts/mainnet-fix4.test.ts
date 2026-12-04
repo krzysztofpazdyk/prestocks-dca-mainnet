@@ -16,11 +16,14 @@ import { RUN_STATUS_COMPLETE, RUN_STATUS_OPEN, RUN_STATUS_PARTIAL, decodeMainnet
 import { openManualRetry } from "../lib/mainnet-buy-guard";
 import { planManualBuy, planManualRetry, type RunSnap } from "../lib/owner-buy";
 import { USER_CONFIG_DISC, decodeUserConfig } from "../lib/user-config";
-import { MINTS } from "../lib/universe";
 
-const ANTH = MINTS.Anthropic;
-const OPENAI = MINTS.OpenAI;
-const SPACEX = MINTS.SpaceX;
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
+
+const ANTH = SAMPLE_BY_NAME.Anthropic;
+const OPENAI = SAMPLE_BY_NAME.OpenAI;
+const SPACEX = SAMPLE_BY_NAME.SpaceX;
 const NEXT = Date.UTC(2026, 10, 26, 12, 0, 0);
 
 function snap(over: Partial<RunSnap> = {}): RunSnap {
@@ -52,8 +55,8 @@ function pass(over: Partial<LastPass> = {}): LastPass {
   };
 }
 
-test("app version is 6.0.5", () => {
-  assert.equal(APP_VERSION, "6.0.5");
+test("app version is 6.0.6", () => {
+  assert.equal(APP_VERSION, "6.0.6");
 });
 
 test("lastPass accepts a good payload and drops bad fields", () => {

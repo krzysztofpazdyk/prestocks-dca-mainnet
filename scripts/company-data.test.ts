@@ -18,7 +18,11 @@ import { parseJupResponse, type JupPrices } from "../lib/jup-prices";
 import { livePremiumPct } from "../lib/premium-view";
 import { priceRows } from "../lib/price-rows";
 import { filterExpired, filterIpoCompleted } from "../lib/rank-prefs";
-import { MINTS, type PrestocksProduct } from "../lib/universe";
+import { type PrestocksProduct } from "../lib/universe";
+
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
 
 const NOW = Date.parse("2026-10-10T12:00:00Z");
 const FRESH = new Date(NOW - 60 * 60 * 1000).toISOString();
@@ -28,7 +32,7 @@ function product(name: string, extra: Partial<PrestocksProduct> = {}): Prestocks
   return {
     name,
     symbol: name.toUpperCase(),
-    mint: MINTS[name] ?? "",
+    mint: SAMPLE_BY_NAME[name] ?? "",
     token_price_usd: 1,
     mark_price_usd: 1,
     premium_pct: null,
@@ -39,7 +43,7 @@ function product(name: string, extra: Partial<PrestocksProduct> = {}): Prestocks
 }
 
 function universe(): PrestocksProduct[] {
-  return Object.keys(MINTS).map((name) => product(name));
+  return Object.keys(SAMPLE_BY_NAME).map((name) => product(name));
 }
 
 function wire(extra: Record<string, unknown>): CompanyData {
@@ -53,7 +57,7 @@ function wire(extra: Record<string, unknown>): CompanyData {
 
 test("livePremiumPct matches the price panel, and stale SpaceX stock data is null", () => {
   const raw: Record<string, unknown> = {};
-  for (const mint of Object.values(MINTS)) {
+  for (const mint of Object.values(SAMPLE_BY_NAME)) {
     raw[mint] = {
       usdPrice: 80,
       liquidity: 80_000,
@@ -79,7 +83,7 @@ test("livePremiumPct matches the price panel, and stale SpaceX stock data is nul
   assert.ok(row?.premiumPct != null);
 
   const staleRaw: Record<string, unknown> = {
-    [MINTS.SpaceX]: {
+    [SAMPLE_BY_NAME.SpaceX]: {
       usdPrice: 80,
       liquidity: 80_000,
       stockData: {

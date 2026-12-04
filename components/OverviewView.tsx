@@ -20,6 +20,9 @@ import {
 import { priceRows, type PriceRowFlag } from "@/lib/price-rows";
 import { isMainnetCluster } from "@/lib/cluster";
 import { proposeMainnetTrio } from "@/lib/exclude-flags";
+import { emptyExcludeBitmap } from "@/lib/mainnet-ix";
+import { PriceLimitNotice } from "@/components/PriceLimitNotice";
+import { useTokenRegistry } from "@/lib/hooks/useTokenRegistry";
 import { readExclusions } from "@/lib/exclusions";
 import { readRiskAck } from "@/lib/risk-ack";
 import { MainnetPanels } from "@/components/MainnetPanels";
@@ -678,7 +681,7 @@ export function OverviewView() {
       const pool = filterPastDeadline(active?.pool?.length ? active.pool : top3, Date.now());
       const rankedNames = pool.map((row) => row.name);
       const tokenNames = isMainnetCluster()
-        ? proposeMainnetTrio(rankedNames, predca.config?.excludeFlags ?? 0, readExclusions())
+        ? proposeMainnetTrio(rankedNames, predca.config?.excludeBitmap ?? emptyExcludeBitmap(), readExclusions())
         : buyable.slice(0, 3).map((row) => row.name);
       if (tokenNames.length < 3) {
         setPurchaseTone("fail");
@@ -1090,6 +1093,9 @@ export function OverviewView() {
                 : ""
             }
           />
+          {beta !== false ? (
+            <p className="text-xs text-[#fbbf24] sm:col-span-2 lg:col-span-4">{t("budget.betaHour")}</p>
+          ) : null}
           {autoBudgetOverCap(autoBudgetUsd, beta, autoBuy.enabled) ? (
             <p className="text-xs text-[#fbbf24] sm:col-span-2 lg:col-span-4">
               {t("beta.autoOver", { max: betaMaxUsdLabel() })}
@@ -1792,8 +1798,11 @@ function PricesPanel({
   onRefresh: () => void;
 }) {
   const { t } = useI18n();
+  const auto = useAutoWeeklyBuy();
+  const registry = useTokenRegistry();
   const loading = !pricesReady;
   const rows = priceRows(prices.quotes, prices.fetchedAt, prices);
+  const lang = locale === "en" ? "en" : "pl";
   const badgeClock = (name: string): string => {
     const at = prices.carriedAt?.[name];
     if (at != null && Number.isFinite(at)) return fmtPriceClock(at, now, locale);
@@ -1819,6 +1828,9 @@ function PricesPanel({
           ↻
         </button>
       </div>
+      {isMainnetCluster() && (registry.status === "missing" || registry.status === "error" || registry.status === "empty") ? (
+        <p className="mb-2 text-sm text-[#fbbf24]">{t("tokens.listUnavailable")}</p>
+      ) : null}
       {loading ? (
         <p className="text-xs text-[#8b95a8]">{t("prices.loading")}</p>
       ) : (
@@ -1843,6 +1855,7 @@ function PricesPanel({
                     row.flags.map((flag) => (
                       <Badge key={flag}>{statusLabel(flag, t, badgeClock(row.name))}</Badge>
                     ));
+                  const rowToken = registry.tokens.find((token) => token.name === row.name);
                   const stale = row.flags.includes("cache");
                   const copy = premiumCopy(row.name, row.premiumPct, stale, "cell");
                   const tone = copy.tone;
@@ -1854,6 +1867,12 @@ function PricesPanel({
                     <tr key={row.name} className="border-t border-[#1e2633] align-top">
                       <td className="py-2 pr-3 text-[#c5cedb]">
                         <div>{row.name}</div>
+                        <PriceLimitNotice
+                          mint={rowToken?.mint ?? ""}
+                          name={row.name}
+                          entry={rowToken ? auto.priceLimits[rowToken.mint] : null}
+                          locale={lang}
+                        />
                         {row.flags.length > 0 && (
                           <div className="mt-1 flex flex-wrap gap-1 sm:hidden">{renderBadges()}</div>
                         )}
@@ -1983,7 +2002,10 @@ function PositionsCard({
   fmt: (value: number | null, digits?: number) => string;
   locale: string;
 }) {
-  const { t } = useI18n();
+  const { t, locale: uiLocale } = useI18n();
+  const auto = useAutoWeeklyBuy();
+  const registry = useTokenRegistry();
+  const lang = uiLocale === "en" ? "en" : "pl";
   return (
     <section className="rounded-lg border border-[#1e2633] bg-[#141820] p-5">
       <h2 className="mb-3 text-[11px] uppercase tracking-[0.15em] text-[#a78bfa]">
@@ -2041,10 +2063,17 @@ function PositionsCard({
                 suspect ||
                 lowLiq ||
                 Boolean(quote?.multiplierChange);
+              const held = registry.tokens.find((token) => token.name === row.name);
               return (
                 <tr key={row.name} className="border-t border-[#1e2633] align-top">
                   <td className="py-2 pr-3 text-[#c5cedb]">
                     <div>{row.name}</div>
+                    <PriceLimitNotice
+                      mint={held?.mint ?? ""}
+                      name={row.name}
+                      entry={held ? auto.priceLimits[held.mint] : null}
+                      locale={lang}
+                    />
                     {showBadges && (
                       <div className="mt-1 flex flex-wrap gap-1">
                         {row.basis === "cost" && !valueHidden && !outside && (

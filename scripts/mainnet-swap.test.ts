@@ -47,12 +47,16 @@ import { privyRpcEndpoints, privySolanaChain } from "../lib/privy-chain";
 import { onboardingRent, SPL_ATA_SPACE, TOKEN_2022_ATA_SPACE, USER_CONFIG_SPACE, VAULT_USDC_SPACE } from "../lib/rent-quote";
 import { readRiskAck, riskAckKey, writeRiskAck } from "../lib/risk-ack";
 import { fetchJupPrices } from "../lib/jup-prices";
-import { MINTS, TOKEN_2022_PROGRAM_ID_STR, USDC_MAINNET_MINT, tokenProgramForMint } from "../lib/universe";
+import { TOKEN_2022_PROGRAM_ID_STR, USDC_MAINNET_MINT, tokenProgramForMint } from "../lib/universe";
+
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
 
 const ROUTE_V2 = Uint8Array.from([187, 100, 250, 204, 49, 196, 175, 20]);
-const ANTH = MINTS.Anthropic;
-const SPACEX = MINTS.SpaceX;
-const OPENAI = MINTS.OpenAI;
+const ANTH = SAMPLE_BY_NAME.Anthropic;
+const SPACEX = SAMPLE_BY_NAME.SpaceX;
+const OPENAI = SAMPLE_BY_NAME.OpenAI;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -179,7 +183,7 @@ test("privy chain follows the cluster and does not default to mainnet", () => {
 
 test("mainnet PreStocks ATAs use Token-2022 and USDC stays SPL Token", () => {
   const owner = Keypair.generate().publicKey;
-  for (const mint of Object.values(MINTS)) {
+  for (const mint of Object.values(SAMPLE_BY_NAME)) {
     assert.equal(tokenProgramForMint(mint), TOKEN_2022_PROGRAM_ID_STR);
     const got = ataFor(owner, mint);
     const expect = getAssociatedTokenAddressSync(
@@ -246,7 +250,7 @@ test("assembled buy has one signer, the owner as fee payer, and Jupiter amounts 
   assert.equal(Buffer.from(ixs[3].data).readBigUInt64LE(121), BigInt(outAmount));
   assert.equal(Buffer.from(ixs[3].data).readBigUInt64LE(129), BigInt(minOut));
   assert.equal(Buffer.from(ixs[3].data).readUInt32LE(137), ixs[3].data.length - 141);
-  assert.equal(ixs[3].keys[5].pubkey.toBase58(), vault.toBase58());
+  assert.equal(ixs[3].keys[8].pubkey.toBase58(), vault.toBase58());
   assert.equal(ixs.some((ix) => ix.keys.some((key) => key.pubkey.toBase58() === "setup-should-not-land")), false);
   assert.ok(txPacketBytes(tx) < 1232);
 
