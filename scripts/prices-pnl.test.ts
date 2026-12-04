@@ -6,7 +6,10 @@ import { setNumberLocaleForTests } from "../lib/number-format";
 import type { JupQuote } from "../lib/jup-prices";
 import { priceRows } from "../lib/price-rows";
 import { pnlSummary, positionPnlKind, runPnl, type PositionRow } from "../lib/position-value";
-import { MINTS } from "../lib/universe";
+
+import { installSampleRegistry, SAMPLE_BY_NAME } from "./sample-registry";
+
+installSampleRegistry();
 
 const NOW = Date.parse("2026-10-10T12:00:00Z");
 
@@ -30,7 +33,7 @@ function row(partial: Partial<PositionRow> & Pick<PositionRow, "name">): Positio
 
 function quote(name: string, partial: Partial<JupQuote> = {}): JupQuote {
   return {
-    mint: MINTS[name] ?? "mint",
+    mint: SAMPLE_BY_NAME[name] ?? "mint",
     name,
     usdPrice: 100,
     stockPrice: 80,

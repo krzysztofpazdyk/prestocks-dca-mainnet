@@ -1,21 +1,13 @@
-/** Active PreStocks DCA universe — xAI mint excluded. */
+/**
+ * Shared types and program addresses.
+ * The token list lives in the on-chain MintList (`lib/token-registry.ts`).
+ */
 
-export const XAI_MINT = "PreC1KtJ1sBPPqaeeqL6Qb15GTLCYVvyYEwxhdfTwfx";
-
-export const MINTS: Record<string, string> = {
-  Anthropic: "Pren1FvFX6J3E4kXhJuCiAD5aDmGEb7qJRncwA8Lkhw",
-  OpenAI: "PreweJYECqtQwBtpxHL171nL2K6umo692gTm7Q3rpgF",
-  Anduril: "PresTj4Yc2bAR197Er7wz4UUKSfqt6FryBEdAriBoQB",
-  Neuralink: "PrekqLJvJ3qVdXmBGDiexvwUTF4rLFDa6HWS4HJbw9S",
-  FigureAI: "PreZad18qfPtbxNpMtMuAuX2zVpvkEU8DnJx56faCWd",
-  Kalshi: "PreLWGkkeqG1s4HEfFZSy9moCrJ7btsHuUtfcCeoRua",
-  Polymarket: "Pre8AREmFPtoJFT8mQSXQLh56cwJmM7CFDRuoGBZiUP",
-  SpaceX: "PreANxuXjsy2pvisWWMNB6YaJNzr7681wJJr2rHsfTh",
-};
+import { isListedMint, nameForMint as registryName } from "@/lib/token-registry";
 
 /**
  * Post-IPO reference tokens for the premium denominator.
- * Not part of `MINTS`: they do not create products, price-panel rows, or ranks.
+ * They do not create products, price-panel rows, or ranks.
  * SpaceX primary is xStocks SPCXx; backup is Backpack SPCX.
  * Jupiter `usdPrice` is already on the post 5:1 split scale.
  */
@@ -26,34 +18,12 @@ export const REFERENCE_MINTS: Record<string, { primary: string; backup: string }
   },
 };
 
-export const SYMBOL_BY_NAME: Record<string, string> = {
-  Anthropic: "ANTHROPIC",
-  OpenAI: "OPENAI",
-  Anduril: "ANDURIL",
-  Neuralink: "NEURALINK",
-  FigureAI: "FIGUREAI",
-  Kalshi: "KALSHI",
-  Polymarket: "POLYMARKET",
-  SpaceX: "SPACEX",
-};
-
 /**
  * Names treated as near an IPO for the +8 ranking bonus.
  * SpaceX has been listed since 2026-06-12, so the list stays empty until
  * company data says a name is `announced` inside the next 90 days.
  */
 export const NEAR_IPO_NAMES: readonly string[] = [];
-
-export const HOLDING_COLORS: Record<string, string> = {
-  Anthropic: "#14b8a6",
-  OpenAI: "#8b5cf6",
-  Anduril: "#22d3ee",
-  Neuralink: "#a78bfa",
-  FigureAI: "#2dd4bf",
-  Kalshi: "#67e8f9",
-  Polymarket: "#c4b5fd",
-  SpaceX: "#5eead4",
-};
 
 export type PrestocksProduct = {
   name: string;
@@ -113,20 +83,16 @@ export const PRESTOCK_DECIMALS = 9;
 
 export const USDC_DECIMALS = 6;
 
-const PRESTOCK_MINT_SET = new Set(Object.values(MINTS));
-
 /**
  * Token program for an ATA.
- * The eight `MINTS` values are mainnet PreStocks (Token-2022).
- * Everything else (USDC, devnet mocks, reference mints, tests) is SPL Token.
+ * A mint on the loaded list (active or retired) is Token-2022.
+ * USDC, devnet mocks, and reference mints stay SPL Token.
+ * An empty registry treats unknown mints as SPL. Buys stay blocked until the list loads.
  */
 export function tokenProgramForMint(mint: string): string {
-  return PRESTOCK_MINT_SET.has(mint) ? TOKEN_2022_PROGRAM_ID_STR : TOKEN_PROGRAM_ID_STR;
+  return isListedMint(mint) ? TOKEN_2022_PROGRAM_ID_STR : TOKEN_PROGRAM_ID_STR;
 }
 
 export function nameForMint(mint: string): string | null {
-  for (const [name, value] of Object.entries(MINTS)) {
-    if (value === mint) return name;
-  }
-  return null;
+  return registryName(mint);
 }

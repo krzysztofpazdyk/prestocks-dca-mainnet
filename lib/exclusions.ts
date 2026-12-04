@@ -3,7 +3,7 @@
  */
 
 import { mintByName } from "@/lib/devnet-mock-mints";
-import { MINTS, XAI_MINT } from "@/lib/universe";
+import { walletTokens } from "@/lib/token-registry";
 
 export const LS_EXCLUSIONS = "noir3.prestocks.exclusions";
 /** Product decision: xAI stays out of the universe and out of the typed field. */
@@ -90,13 +90,9 @@ export function mintsForExclusionName(name: string): string[] {
   const out = new Set<string>();
   if (!n) return [];
 
-  if (n === "xai" || compact === "xai") {
-    out.add(XAI_MINT);
-  }
-
-  for (const [k, mint] of Object.entries(MINTS)) {
-    if (k.toLowerCase() === n || normName(k) === compact) {
-      out.add(mint);
+  for (const token of walletTokens()) {
+    if (token.name.toLowerCase() === n || normName(token.name) === compact) {
+      out.add(token.mint);
     }
   }
 

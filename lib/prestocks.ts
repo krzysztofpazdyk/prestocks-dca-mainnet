@@ -21,11 +21,9 @@ import {
 } from "@/lib/jup-prices";
 import { canUseSameOriginJevProxy, dcaApiBase } from "@/lib/keys";
 import { ensureRuntimeConfig } from "@/lib/runtime-config";
+import { activeTokens } from "@/lib/token-registry";
 import {
-  MINTS,
   NEAR_IPO_NAMES,
-  SYMBOL_BY_NAME,
-  XAI_MINT,
   type PrestocksProduct,
 } from "@/lib/universe";
 
@@ -165,10 +163,10 @@ export function buildProducts(
   }
 
   const out: PrestocksProduct[] = [];
-  for (const [name, mint] of Object.entries(MINTS)) {
-    if (mint === XAI_MINT) continue;
+  for (const token of activeTokens()) {
+    const { name, mint } = token;
     const m = byMint.get(mint) ?? {};
-    const sym = SYMBOL_BY_NAME[name];
+    const sym = token.symbol;
     const quote = quotes[name];
     const tokenPrice = quote?.usdPrice ?? null;
     const premium = quote ? ipoPremiumPct(quote, now) : null;
@@ -301,7 +299,7 @@ async function fetchViaApiProxy(prices?: Promise<JupPrices>): Promise<{
     totals?: unknown;
     premiums_source?: string;
   };
-  const products = (data.products ?? []).filter((p) => p.mint !== XAI_MINT);
+  const products = alignToRegistry(data.products ?? []);
   let premiumsSource = data.premiums_source ?? "api_proxy";
   try {
     const jup = await (prices ?? fetchJupPrices());
@@ -321,6 +319,33 @@ function localLiveProxyUrl(): string | null {
     process.env.NEXT_PUBLIC_BASE_PATH || "/prestocks-dca-noir"
   ).replace(/\/$/, "");
   return `${window.location.origin}${base}/api/prestocks/live/`;
+}
+
+function alignToRegistry(products: PrestocksProduct[]): PrestocksProduct[] {
+  const active = activeTokens();
+  if (active.length === 0) return [];
+  const byMint = new Map(products.map((product) => [product.mint, product]));
+  return active.map((token) => {
+    const row = byMint.get(token.mint);
+    if (!row) {
+      return {
+        name: token.name,
+        symbol: token.symbol,
+        mint: token.mint,
+        token_price_usd: null,
+        mark_price_usd: null,
+        premium_pct: null,
+        premium_source: "no_data",
+        near_ipo: false,
+      };
+    }
+    return {
+      ...row,
+      name: token.name,
+      symbol: token.symbol || row.symbol,
+      mint: token.mint,
+    };
+  });
 }
 
 function listedNearIpo(name: string): boolean {
@@ -383,15 +408,17 @@ export async function fetchPrestocksProducts(
         premiumsSource?: string;
       };
       if (data.ok && (data.products?.length ?? 0) >= 3) {
-        const products = finishProducts(data.products ?? []);
-        return {
-          products,
-          totals: data.totals,
-          premiumsSource: data.premiumsSource ?? "live_mark_price_batch",
-          dataSource: "live_proxy",
-          corsError: false,
-          errorPl: null,
-        };
+        const products = finishProducts(alignToRegistry(data.products ?? []));
+        if (products.length > 0) {
+          return {
+            products,
+            totals: data.totals,
+            premiumsSource: data.premiumsSource ?? "live_mark_price_batch",
+            dataSource: "live_proxy",
+            corsError: false,
+            errorPl: null,
+          };
+        }
       }
     } catch {
       /* fall through */

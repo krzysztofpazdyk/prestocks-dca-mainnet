@@ -69,7 +69,7 @@ test("cluster, predca, and privy default to BUILD_ENV", () => {
 });
 
 test("badge, usdc mint, and privy follow a provided env", () => {
-  assert.equal(APP_VERSION, "6.0.5");
+  assert.equal(APP_VERSION, "6.0.6");
   assert.equal(networkBadgeLabel({}), "DEVNET");
   assert.equal(networkBadgeLabel(MAINNET), "MAINNET");
   assert.equal(usdcMintOrNull({}) , null);

@@ -81,6 +81,14 @@ export type KeeperRunResult = {
   deferReason?: "user_not_migrated" | "owner_ata_missing";
   /** Last automatic attempt. Optional. Bad fields are dropped. */
   lastPass?: LastPass | null;
+  /** Price-limit alerts. Mint to the rejected attempt. Empty when the keeper cleared them. */
+  priceLimits?: Record<string, PriceLimitEntry>;
+};
+
+export type PriceLimitEntry = {
+  attemptPriceE9: string;
+  refPriceE9: string;
+  ts: number;
 };
 
 export type LastPassLeg = {
@@ -778,6 +786,29 @@ function pickPublicStatus(data: KeeperRunResult): KeeperRunResult {
   }
   const lastPass = parseLastPass(src.lastPass ?? src.last_pass);
   if (lastPass) out.lastPass = lastPass;
+  if ("priceLimits" in src || "price_limits" in src) {
+    out.priceLimits = parsePriceLimits(src.priceLimits ?? src.price_limits);
+  }
+  return out;
+}
+
+const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/** Public numbers only. Junk mints and non-digit prices are dropped. */
+export function parsePriceLimits(raw: unknown): Record<string, PriceLimitEntry> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, PriceLimitEntry> = {};
+  for (const [mint, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!MINT_RE.test(mint) || !value || typeof value !== "object") continue;
+    const row = value as Record<string, unknown>;
+    const attempt = row.attemptPriceE9;
+    const ref = row.refPriceE9;
+    const ts = row.ts;
+    if (typeof attempt !== "string" || !/^\d+$/.test(attempt)) continue;
+    if (typeof ref !== "string" || !/^\d+$/.test(ref)) continue;
+    if (typeof ts !== "number" || !Number.isInteger(ts) || ts < 0) continue;
+    out[mint] = { attemptPriceE9: attempt, refPriceE9: ref, ts };
+  }
   return out;
 }
 

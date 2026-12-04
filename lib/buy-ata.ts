@@ -9,12 +9,18 @@ import {
   type TransactionInstruction,
 } from "@solana/web3.js";
 import { translate } from "@/lib/i18n";
+import { priceRefQuoteLamports } from "@/lib/rent-quote";
 import { getLocaleSnapshot, type Locale } from "@/lib/locale-store";
 import { isRateOrNetworkError, parseAnchorError } from "@/lib/predca";
 import { withTimeout } from "@/lib/rpc-timeout";
 
 /** Legacy transaction packet limit, including the signature slot. */
 export const LEGACY_TX_PACKET_BYTES = 1232;
+
+/** ATA rent plus the price-reference deposit when that account is missing. */
+export function manualBuyRentLamports(ataLamports: number, priceRefExists: boolean): number {
+  return ataLamports + priceRefQuoteLamports(priceRefExists);
+}
 
 export const SIGNATURE_POLL_INTERVAL_MS = 1500;
 export const SIGNATURE_POLL_TIMEOUT_MS = 60_000;

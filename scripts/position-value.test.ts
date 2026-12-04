@@ -8,6 +8,9 @@ import {
   valueWeights,
   type RunLot,
 } from "../lib/position-value";
+import { installSampleRegistry } from "./sample-registry";
+
+installSampleRegistry();
 
 const ANTHROPIC = "3MFLVffGvwRVpo4iGvALruCwZmQQvSDuwyFqgiaknZ5V";
 

@@ -12,7 +12,7 @@ import { PREDCA_MAINNET_PROGRAM } from "@/lib/owner-buy";
 
 export const BETA_MIN_INTERVAL_S = 3600;
 export const BETA_MAX_USDC_PER_TOKEN = 1_000_000;
-export const FULL_MIN_INTERVAL_S = 604800;
+export const FULL_MIN_INTERVAL_S = 86400;
 export const BETA_WEEKLY_BUDGET_MAX_RAW = 3 * BETA_MAX_USDC_PER_TOKEN;
 
 /** Account length after the 8-byte discriminator. `beta` is the last byte. */

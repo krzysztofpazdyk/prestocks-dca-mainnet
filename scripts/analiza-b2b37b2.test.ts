@@ -252,7 +252,7 @@ test("transaction copy has the same keys in Polish and English", () => {
     translate("pl", "tx.ok.withdraw", { amount: formatCount("pl", 5) }),
     "Wypłacono $5 z vault.",
   );
-  assert.equal(translate("pl", "tx.ok.budget"), "Zapisano budżet tygodniowy on-chain.");
+  assert.equal(translate("pl", "tx.ok.budget"), "Zapisano budżet dzienny on-chain.");
   assert.equal(
     translate("pl", "tx.ok.buyConfirmed", { amount: formatCount("pl", 12.5, { min: 2, max: 2 }) }),
     "Zakup on-chain potwierdzony: $12.50 z vault.",

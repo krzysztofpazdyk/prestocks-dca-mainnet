@@ -5,7 +5,8 @@
 
 import { PublicKey, type Connection } from "@solana/web3.js";
 import { ataFor } from "@/lib/ata";
-import { MINTS, PRESTOCK_DECIMALS } from "@/lib/universe";
+import { walletTokens } from "@/lib/token-registry";
+import { PRESTOCK_DECIMALS } from "@/lib/universe";
 import { isRateOrNetworkError, type TokenBalanceRead } from "@/lib/predca";
 
 const AMOUNT_OFFSET = 64;
@@ -25,9 +26,9 @@ export async function fetchMainnetPrestocksBalances(
   connection: Connection,
   owner: PublicKey,
 ): Promise<TokenBalanceRead> {
-  const entries = Object.entries(MINTS).map(([name, mint]) => ({
-    name,
-    mint: new PublicKey(mint),
+  const entries = walletTokens().map((token) => ({
+    name: token.name,
+    mint: new PublicKey(token.mint),
   }));
   const atas = entries.map((row) => ({
     ...row,

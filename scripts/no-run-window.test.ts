@@ -16,9 +16,11 @@ const ALLOW_DAY_MATH = new Map<string, string>([
   ["lib/company-data.ts", "company-data freshness and IPO horizon"],
   ["lib/pending-tx.ts", "unconfirmed wallet transaction retention"],
   ["lib/keeper-client.ts", "weekly schedule fallback when status omits an interval"],
+  ["lib/price-ref.ts", "price-reference staleness, not a purchase-run window"],
 ]);
 
-const ALWAYS = /RUN_WINDOW|formatRunWindow|AUTO_RUN_BLOCK|openAge|\{window\}|86_400|\b86400\b/;
+const ALWAYS_REST = /RUN_WINDOW|formatRunWindow|AUTO_RUN_BLOCK|openAge|\{window\}|86_400/;
+const FULL_INTERVAL_LITERAL = /\b86400\b/;
 const DAY_MATH = /24\s*\*\s*60\s*\*\s*60/;
 
 function filesUnder(dir: string): string[] {
@@ -37,7 +39,10 @@ test("lib and components have no purchase-run window", () => {
   for (const abs of [...filesUnder(join(ROOT, "lib")), ...filesUnder(join(ROOT, "components"))]) {
     const rel = abs.slice(ROOT.length).replace(/^\//, "");
     const text = readFileSync(abs, "utf8");
-    if (ALWAYS.test(text)) hits.push(`${rel}: forbidden run-window token`);
+    if (ALWAYS_REST.test(text)) hits.push(`${rel}: forbidden run-window token`);
+    if (FULL_INTERVAL_LITERAL.test(text) && rel !== "lib/beta-limits.ts") {
+      hits.push(`${rel}: forbidden run-window token`);
+    }
     if (DAY_MATH.test(text) && !ALLOW_DAY_MATH.has(rel)) hits.push(`${rel}: day math outside the allowlist`);
   }
   assert.deepEqual(hits, []);

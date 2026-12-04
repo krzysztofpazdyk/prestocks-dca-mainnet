@@ -13,10 +13,14 @@ import {
   AddressLookupTableAccount,
   ComputeBudgetProgram,
   PublicKey,
+  SystemProgram,
   TransactionInstruction,
   TransactionMessage,
   VersionedTransaction,
 } from "@solana/web3.js";
+import { mintListPda } from "@/lib/mint-list";
+import { PREDCA_MAINNET_PROGRAM } from "@/lib/program-ids";
+import { priceRefPda } from "@/lib/price-ref";
 import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
 import {
   FEE_DISCLOSURE_EN,
@@ -41,7 +45,7 @@ import {
 } from "@/lib/universe";
 
 export const JUPITER_V6 = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
-export const PREDCA_MAINNET_PROGRAM = "4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF";
+export { PREDCA_MAINNET_PROGRAM };
 /** Metis V1 honors `onlyDirectRoutes`. `/swap/v2/build` ignores it. */
 export const JUP_QUOTE_URL = "https://api.jup.ag/swap/v1/quote";
 export const JUP_IX_URL = "https://api.jup.ag/swap/v1/swap-instructions";
@@ -722,6 +726,13 @@ export function assembleOwnerBuy(input: AssembleInput): VersionedTransaction {
         { pubkey: input.config, isSigner: false, isWritable: false },
         { pubkey: input.userConfig, isSigner: false, isWritable: true },
         { pubkey: input.vault, isSigner: false, isWritable: true },
+        { pubkey: mintListPda(input.programId), isSigner: false, isWritable: false },
+        {
+          pubkey: priceRefPda(input.owner, new PublicKey(input.mints[input.leg]), input.programId)[0],
+          isSigner: false,
+          isWritable: true,
+        },
+        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
         ...remaining.map((acc) => ({
           pubkey: new PublicKey(acc.pubkey),
           isSigner: false,
@@ -755,6 +766,7 @@ export type BuyPreviewLine = {
   feeText: string;
   networkFeeLamports: number;
   ataRentLamports: number;
+  priceRefRentLamports?: number;
   skipped?: boolean;
   skipReason?: string | null;
 };
@@ -769,6 +781,7 @@ export function buyPreviewLine(args: {
   usdPrice: number | null;
   networkFeeLamports: number;
   ataRentLamports: number;
+  priceRefRentLamports?: number;
   locale?: "pl" | "en";
   decimals?: number;
 }): BuyPreviewLine {
@@ -791,6 +804,7 @@ export function buyPreviewLine(args: {
     feeText: locale === "en" ? FEE_DISCLOSURE_EN : FEE_DISCLOSURE_PL,
     networkFeeLamports: args.networkFeeLamports,
     ataRentLamports: args.ataRentLamports,
+    priceRefRentLamports: args.priceRefRentLamports ?? 0,
     skipped: false,
     skipReason: null,
   };

@@ -24,6 +24,7 @@ const SKIP_REASONS = new Set([
   "unconfirmed",
   "rpc_error",
   "superseded",
+  "price_limit",
 ]);
 
 export type AutoRunCard = {

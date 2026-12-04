@@ -57,8 +57,8 @@ if (!text.includes(USDC)) {
 if (!text.includes(PROGRAM)) {
   failures.push("mainnet program id missing from the client bundle");
 }
-if (!text.includes("6.0.5")) {
-  failures.push("APP_VERSION 6.0.5 missing from the client bundle");
+if (!text.includes("6.0.6")) {
+  failures.push("APP_VERSION 6.0.6 missing from the client bundle");
 }
 if (!/\bMAINNET\b/.test(text)) {
   failures.push("MAINNET badge missing from the client bundle");

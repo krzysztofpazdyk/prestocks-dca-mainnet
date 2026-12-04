@@ -1,6 +1,6 @@
 /**
  * Rows for the Overview "Ceny tokenów vs wycena spółek" panel.
- * Universe only: the 8 `MINTS` names, alphabetical. No xAI, no OURA.
+ * Active mints from the on-chain list, alphabetical. Retired mints are not purchase rows.
  */
 
 import {
@@ -10,7 +10,7 @@ import {
   quoteByName,
   type JupQuote,
 } from "@/lib/jup-prices";
-import { MINTS } from "@/lib/universe";
+import { activeTokens } from "@/lib/token-registry";
 
 export type PriceRowFlag =
   | "cache"
@@ -31,7 +31,7 @@ export function priceRows(
   now: number,
   source: { source: "live" | "cache" | "unavailable"; suspect: string[]; carried?: string[] },
 ): PricePanelRow[] {
-  const names = Object.keys(MINTS).sort((a, b) => a.localeCompare(b, "en"));
+  const names = activeTokens().map((token) => token.name).sort((a, b) => a.localeCompare(b, "en"));
   const carried = source.carried ?? [];
   return names.map((name) => {
     const quote = quoteByName(quotes, name);

@@ -167,7 +167,10 @@ import { previewOwnerBuy, signPreparedOwnerBuy, type PreparedOwnerBuy } from "@/
 import type { BuyPreviewLine, RunSnap } from "@/lib/owner-buy";
 import { readRiskAck, type RiskAckStore } from "@/lib/risk-ack";
 
-import { MINTS, nameForMint } from "@/lib/universe";
+import { nameForMint } from "@/lib/universe";
+import { colorForMint, isActiveMint, loadTokenRegistry, mintForName } from "@/lib/token-registry";
+import { setDailyBudgetInstruction } from "@/lib/mainnet-ix";
+import { base58Encode, priceRefPda, PRICE_REF_DISC } from "@/lib/price-ref";
 import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
 import { closeEmptyAtaInstructions } from "@/lib/close-empty-atas";
 import {
@@ -383,6 +386,12 @@ function pendingKindLabel(locale: Locale, kind: PendingTxKind): string {
       return translate(locale, "dup.action.buy");
     case "budget":
       return translate(locale, "tx.kind.budget");
+    case "deposits":
+      return translate(locale, "tx.kind.deposits");
+    case "exclusions":
+      return translate(locale, "tx.kind.exclusions");
+    case "admin":
+      return translate(locale, "tx.kind.admin");
   }
 }
 
@@ -419,6 +428,12 @@ function successForRecord(rec: PendingTxRecord): string {
       return translate(locale, "tx.ok.withdraw", { amount: txAmount(locale, amt) });
     case "budget":
       return translate(locale, "tx.ok.budget");
+    case "deposits":
+      return translate(locale, "tx.ok.deposits");
+    case "exclusions":
+      return translate(locale, "tx.ok.exclusions");
+    case "admin":
+      return translate(locale, "tx.ok.admin");
     case "buy":
       return rec.amountUsd != null
         ? translate(locale, "tx.ok.buyConfirmed", {
@@ -497,6 +512,7 @@ function usePredcaImpl() {
     mode: "buy" | "retry";
     ataExists: Record<string, boolean>;
     ataRent: number;
+    priceRefExists: Record<string, boolean>;
   } | null>(null);
   /** Run indices this card created. A collision on one of these is not retried. */
   const createdRunIndicesRef = useRef(new Set<number>());
@@ -731,6 +747,13 @@ function usePredcaImpl() {
       if (configBlock) {
         reportError(configIssueMessage(configBlock, getLocaleSnapshot() === "en" ? "en" : "pl"));
         return null;
+      }
+      if (isMainnetCluster()) {
+        try {
+          await loadTokenRegistry(connection);
+        } catch {
+          /* The registry publishes its own error status. */
+        }
       }
       const pricesPromise = loadJupPricesInBackground(
         () => displayedJupPrices(async (mint) => {
@@ -1258,7 +1281,9 @@ function usePredcaImpl() {
     return valueWeights(positions).map((h, i) => ({
       name: h.name,
       value: h.value,
-      color: holdingColor(h.name, i),
+      color: isMainnetCluster()
+        ? colorForMint(mintForName(h.name) ?? h.name)
+        : holdingColor(h.name, i),
     }));
   }, [positions]);
 
@@ -1696,7 +1721,12 @@ function usePredcaImpl() {
     let failed: RefreshCommit | null = null;
     try {
       if (!followStill()) return;
-      if (kind === "budget") {
+      if (
+        kind === "budget" ||
+        kind === "deposits" ||
+        kind === "exclusions" ||
+        kind === "admin"
+      ) {
         await refresh({ publish: true, nested: true, quiet: true });
         return;
       }
@@ -2133,6 +2163,39 @@ function usePredcaImpl() {
     });
   }
 
+  async function ownerPriceRefAccounts(wallet: PublicKey): Promise<PublicKey[]> {
+    try {
+      const found = await connection.getProgramAccounts(programId(), {
+        filters: [
+          { memcmp: { offset: 0, bytes: base58Encode(PRICE_REF_DISC) } },
+          { memcmp: { offset: 8, bytes: wallet.toBase58() } },
+        ],
+      });
+      return found.map((row) => row.pubkey);
+    } catch {
+      return [];
+    }
+  }
+
+  async function sendOwnerIxs(
+    instructions: TransactionInstruction[],
+    kind: "deposits" | "exclusions" | "admin",
+  ): Promise<string | null> {
+    if (!owner) {
+      reportError(shown("tx.err.connectWallet"));
+      return null;
+    }
+    const okKey =
+      kind === "deposits"
+        ? "tx.ok.deposits"
+        : kind === "exclusions"
+          ? "tx.ok.exclusions"
+          : "tx.ok.admin";
+    return withTx(() => sendWithdrawInstructions(instructions), translate(getLocaleSnapshot(), okKey), {
+      kind,
+    });
+  }
+
   async function runWithdrawAll(opts: {
     close: boolean;
     amountRaw?: bigint;
@@ -2145,6 +2208,7 @@ function usePredcaImpl() {
       );
     }
     const locale = getLocaleSnapshot();
+    const priceRefs = opts.close && isMainnetCluster() ? await ownerPriceRefAccounts(owner) : [];
     const result = await withdrawAllFlow({
       connection,
       program,
@@ -2152,6 +2216,7 @@ function usePredcaImpl() {
       usdcMint: mint,
       close: opts.close,
       amountRaw: opts.amountRaw,
+      priceRefs,
       locale,
       getLatestBlockhash: async () =>
         (await connection.getLatestBlockhash("confirmed")).blockhash,
@@ -2292,9 +2357,19 @@ function usePredcaImpl() {
     }
     return withTx(
       () =>
-        withOneStaleBlockhashRetry(isPrivy, () =>
-          program.methods.setWeeklyBudget(raw).rpc(),
-        ),
+        withOneStaleBlockhashRetry(isPrivy, () => {
+          if (isMainnetCluster()) {
+            return sendWithdrawInstructions([
+              setDailyBudgetInstruction(
+                program.programId,
+                owner,
+                userConfigPda(owner)[0],
+                BigInt(raw.toString()),
+              ),
+            ]);
+          }
+          return program.methods.setWeeklyBudget(raw).rpc();
+        }),
       translate(getLocaleSnapshot(), "tx.ok.budget"),
       { kind: "budget", amountUsd: weeklyBudgetUsd },
     );
@@ -2936,6 +3011,7 @@ function usePredcaImpl() {
     ataRent: number,
     mode: "buy" | "retry",
     manualLeg?: bigint,
+    priceRefExists?: Record<string, boolean>,
   ) {
     const maps = quoteMaps(mints);
     const [configPda] = PublicKey.findProgramAddressSync([Buffer.from("config")], programId());
@@ -2953,6 +3029,7 @@ function usePredcaImpl() {
       usdPrices: maps.usdPrices,
       ataExists,
       ataRentLamports: ataRent,
+      priceRefExists,
       manualLegRaw: manualLeg,
       blockhash: async () => (await connection.getLatestBlockhash("confirmed")).blockhash,
       simulate: async (tx: VersionedTransaction, simConfig: { sigVerify: false; replaceRecentBlockhash: true }) => {
@@ -3034,7 +3111,7 @@ function usePredcaImpl() {
       riskAck: readRiskAck(riskAckStore(), owner.toBase58()),
       priceSource: jupPrices.source,
       pricesByName: pricesByName(),
-      excludeFlags: fresh?.excludeFlags ?? 0,
+      excludeBitmap: fresh?.excludeBitmap ?? new Uint8Array(16),
       prefNames: readExclusions(),
       requestedNames: tokenNames,
       mode,
@@ -3054,10 +3131,17 @@ function usePredcaImpl() {
     gate.mints.forEach((mint, index) => {
       ataExists[mint] = Boolean(infos[index]);
     });
+    const refInfos = await connection.getMultipleAccountsInfo(
+      gate.mints.map((mint) => priceRefPda(owner, new PublicKey(mint), programId())[0]),
+    );
+    const priceRefExists: Record<string, boolean> = {};
+    gate.mints.forEach((mint, index) => {
+      priceRefExists[mint] = Boolean(refInfos[index]);
+    });
     // A missing token account is created in the buy transaction. No warning, no extra step.
     const ataRent = 0;
     const result = await previewOwnerBuy(
-      ownerBuyDeps(lang, snap, gate.mints, ataExists, ataRent, mode, leg),
+      ownerBuyDeps(lang, snap, gate.mints, ataExists, ataRent, mode, leg, priceRefExists),
     );
     if (!result.prepared || result.prepared.legs.length === 0) {
       pendingMainnetRef.current = null;
@@ -3070,6 +3154,7 @@ function usePredcaImpl() {
       mode,
       ataExists,
       ataRent,
+      priceRefExists,
     };
     reportError(result.message);
     return null;
@@ -3094,7 +3179,7 @@ function usePredcaImpl() {
       riskAck: readRiskAck(riskAckStore(), owner.toBase58()),
       priceSource: jupPrices.source,
       pricesByName: pricesByName(),
-      excludeFlags: fresh?.excludeFlags ?? 0,
+      excludeBitmap: fresh?.excludeBitmap ?? new Uint8Array(16),
       prefNames: readExclusions(),
       requestedNames: pending.prepared.mints.map((mint) => nameForMint(mint) ?? mint),
       mode: pending.mode,
@@ -3106,7 +3191,16 @@ function usePredcaImpl() {
       return null;
     }
     const result = await signPreparedOwnerBuy(
-      ownerBuyDeps(lang, snap, gate.mints, pending.ataExists, pending.ataRent, pending.mode),
+      ownerBuyDeps(
+        lang,
+        snap,
+        gate.mints,
+        pending.ataExists,
+        pending.ataRent,
+        pending.mode,
+        undefined,
+        pending.priceRefExists,
+      ),
       pending.prepared,
     );
     if (result.signatures.length > 0) pendingMainnetRef.current = null;
@@ -3134,7 +3228,9 @@ function usePredcaImpl() {
 
   async function activateTokens(names: string[]): Promise<string | null> {
     if (!isMainnetCluster() || !owner) return null;
-    const mints = names.map((name) => MINTS[name]).filter((mint): mint is string => Boolean(mint));
+    const mints = names
+      .map((name) => mintForName(name))
+      .filter((mint): mint is string => mint != null && isActiveMint(mint));
     const hash = (await connection.getLatestBlockhash("confirmed")).blockhash;
     const ixs = mints.map((mint) => {
       const key = new PublicKey(mint);
@@ -3159,7 +3255,7 @@ function usePredcaImpl() {
     if (!isMainnetCluster() || !owner) return null;
     const ixs: TransactionInstruction[] = [];
     for (const name of names) {
-      const mint = MINTS[name];
+      const mint = mintForName(name);
       if (!mint) continue;
       const key = new PublicKey(mint);
       const info = await connection.getAccountInfo(ataFor(owner, key));
@@ -3232,6 +3328,7 @@ function usePredcaImpl() {
     withdrawQuote,
     refreshWithdrawQuote,
     setWeeklyBudget,
+    sendOwnerIxs,
     simulateBuy,
     signMainnetBuy,
     previewBuy,

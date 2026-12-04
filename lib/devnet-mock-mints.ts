@@ -22,9 +22,9 @@ export type DevnetMockMints = {
   mints: MockMintEntry[];
 };
 
-export const DEVNET_MOCK_MINTS = raw as DevnetMockMints;
+export const DEVNET_MOCK_TABLE = raw as DevnetMockMints;
 
-export const MOCK_TOKEN_DECIMALS = DEVNET_MOCK_MINTS.decimals ?? 6;
+export const MOCK_TOKEN_DECIMALS = DEVNET_MOCK_TABLE.decimals ?? 6;
 export const MOCK_TOKEN_FACTOR = 10 ** MOCK_TOKEN_DECIMALS;
 
 /** Stable palette for holdings pie (by mint name). */
@@ -66,7 +66,7 @@ function registerName(key: string, pk: PublicKey) {
   nameToMintMap.set(normKey(key), pk);
 }
 
-for (const entry of DEVNET_MOCK_MINTS.mints) {
+for (const entry of DEVNET_MOCK_TABLE.mints) {
   try {
     const pk = new PublicKey(entry.mint);
     registerName(entry.name, pk);
@@ -109,7 +109,7 @@ export function resolveTop3Mints(names: string[]): {
 }
 
 export function allMockMints(): { name: string; mint: PublicKey }[] {
-  return DEVNET_MOCK_MINTS.mints.map((m) => ({
+  return DEVNET_MOCK_TABLE.mints.map((m) => ({
     name: m.name,
     mint: new PublicKey(m.mint),
   }));

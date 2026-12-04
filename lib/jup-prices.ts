@@ -1,5 +1,5 @@
 /**
- * Jupiter Price API v3 for the 8 mainnet PreStock mints plus SpaceX reference mints.
+ * Jupiter Price API v3 for the on-chain mint list plus SpaceX reference mints.
  * One unauthenticated request. A live read stays in memory for at most 30 seconds.
  * Failures return null prices (`unavailable`) and never throw. No localStorage prices.
  * Always read `usdPrice` (UI unit). Never `scaledUiConfig.usdPricePrescaled`.
@@ -7,7 +7,8 @@
  */
 
 import { effectiveUiMultiplier, uiMultiplierFromMintAccount } from "@/lib/scaled-ui";
-import { MINTS, REFERENCE_MINTS } from "@/lib/universe";
+import { activeTokens } from "@/lib/token-registry";
+import { REFERENCE_MINTS } from "@/lib/universe";
 
 export const JUP_PRICE_DEFAULT = "https://api.jup.ag/price/v3";
 /** Wrapped SOL mint. An identifier, not a price. */
@@ -253,14 +254,15 @@ export async function applyMintUiMultipliers(
   return { ...prices, quotes };
 }
 
-/** Quotes for every universe name. Unknown mints (OURA, xAI) are ignored. */
+/** Quotes for every active mint on the loaded list. Mints outside the list are ignored. */
 export function parseJupResponse(raw: unknown, now: number): Record<string, JupQuote> {
   const src =
     raw && typeof raw === "object" && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)
       : {};
   const out: Record<string, JupQuote> = {};
-  for (const [name, mint] of Object.entries(MINTS)) {
+  for (const token of activeTokens()) {
+    const { name, mint } = token;
     const quote = parseOne(name, mint, src[mint], now);
     const ref = referenceFor(name);
     if (ref) {
@@ -344,7 +346,7 @@ function relativeMove(prev: number, next: number): number {
 
 function jupPriceIds(): string[] {
   const ids = [
-    ...Object.values(MINTS),
+    ...activeTokens().map((token) => token.mint),
     ...Object.values(REFERENCE_MINTS).flatMap((ref) => [ref.primary, ref.backup]),
   ];
   return [...new Set(ids)];
@@ -420,8 +422,8 @@ export function readJupPriceCache(
         ? (parsed.quotes as Record<string, unknown>)
         : {};
     const quotes: Record<string, JupQuote> = {};
-    for (const [name, mint] of Object.entries(MINTS)) {
-      quotes[name] = sanitizeCachedQuote(name, mint, stored[name]);
+    for (const token of activeTokens()) {
+      quotes[token.name] = sanitizeCachedQuote(token.name, token.mint, stored[token.name]);
     }
     return { quotes, fetchedAt, priceAt: priceAtFromCache(parsed.priceAt, fetchedAt, quotes) };
   } catch {

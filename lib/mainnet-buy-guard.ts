@@ -4,9 +4,11 @@
  */
 
 import { mintExcluded, proposeMainnetTrio } from "@/lib/exclude-flags";
+import { translate } from "@/lib/i18n";
 import { missingLegs, type RunSnap } from "@/lib/owner-buy";
 import { RUN_STATUS_OPEN } from "@/lib/mainnet-card";
-import { MINTS, nameForMint } from "@/lib/universe";
+import { emptyExcludeBitmap } from "@/lib/mainnet-ix";
+import { isActiveMint, mintForName, nameForMint, tokenByCanonical } from "@/lib/token-registry";
 
 const ORIGIN_MANUAL = 2;
 
@@ -18,7 +20,7 @@ export type MainnetGuardInput = {
   priceSource: string;
   /** Live Jupiter `usdPrice` by token name. Null is a missing price. */
   pricesByName: Readonly<Record<string, number | null | undefined>>;
-  excludeFlags: number;
+  excludeBitmap: Uint8Array;
   prefNames: readonly string[];
   requestedNames: readonly string[];
   mode: MainnetBuyMode;
@@ -34,7 +36,7 @@ export type MainnetGuardOk = {
 
 export type MainnetGuardReject = {
   ok: false;
-  reason: "risk" | "price" | "excluded" | "mints" | "no-run";
+  reason: "risk" | "price" | "excluded" | "inactive" | "mints" | "no-run";
   message: string;
 };
 
@@ -58,6 +60,14 @@ function namesFromMints(mints: readonly string[]): string[] | null {
     names.push(name);
   }
   return names;
+}
+
+function inactiveReject(locale: "pl" | "en"): MainnetGuardReject {
+  return {
+    ok: false,
+    reason: "inactive",
+    message: translate(locale, "mainnet.buy.inactive"),
+  };
 }
 
 /**
@@ -103,7 +113,10 @@ export function guardMainnetBuy(input: MainnetGuardInput): MainnetGuardOk | Main
       name: names[leg],
       mint: mints[leg],
     }));
-    if (buying.some((row) => mintExcluded(row.mint, input.excludeFlags, input.prefNames))) {
+    if (buying.some((row) => !isActiveMint(row.mint))) {
+      return inactiveReject(locale);
+    }
+    if (buying.some((row) => mintExcluded(row.mint, input.excludeBitmap, input.prefNames))) {
       return {
         ok: false,
         reason: "excluded",
@@ -124,10 +137,17 @@ export function guardMainnetBuy(input: MainnetGuardInput): MainnetGuardOk | Main
     return { ok: true, names, mints };
   }
 
-  const proposed = proposeMainnetTrio(input.requestedNames, input.excludeFlags, input.prefNames);
+  const bitmap = input.excludeBitmap ?? emptyExcludeBitmap();
   if (input.requestedNames.some((name) => {
-    const mint = MINTS[name];
-    return mint != null && mintExcluded(mint, input.excludeFlags, input.prefNames);
+    const token = tokenByCanonical(name);
+    return token != null && !token.active;
+  })) {
+    return inactiveReject(locale);
+  }
+  const proposed = proposeMainnetTrio(input.requestedNames, bitmap, input.prefNames);
+  if (input.requestedNames.some((name) => {
+    const mint = mintForName(name);
+    return mint != null && mintExcluded(mint, bitmap, input.prefNames);
   })) {
     return {
       ok: false,
@@ -146,7 +166,7 @@ export function guardMainnetBuy(input: MainnetGuardInput): MainnetGuardOk | Main
       message: text(locale, "Potrzebne są trzy różne tokeny.", "Three different tokens are required."),
     };
   }
-  const mints = proposed.map((name) => MINTS[name]);
+  const mints = proposed.map((name) => mintForName(name)).filter((mint): mint is string => mint != null);
   if (input.priceSource === "unavailable" || proposed.some((name) => input.pricesByName[name] == null)) {
     return {
       ok: false,
