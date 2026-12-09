@@ -1713,6 +1713,56 @@
       ]
     },
     {
+      "name": "set_rent_cap",
+      "docs": [
+        "Authority sets the rent ceiling in µUSDC per 1 SOL. Not part of `set_fee_config`."
+      ],
+      "discriminator": [
+        196,
+        192,
+        4,
+        147,
+        40,
+        160,
+        65,
+        118
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "rent_usdc_per_sol",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "set_user_slippage",
       "discriminator": [
         78,
@@ -2131,6 +2181,11 @@
       "code": 6034,
       "name": "MintListFull",
       "msg": "Mint list is full (128)"
+    },
+    {
+      "code": 6035,
+      "name": "RentCapOutOfRange",
+      "msg": "Rent cap is outside 100 to 1000 USD per SOL"
     }
   ],
   "types": [
@@ -2334,6 +2389,14 @@
               "`propose_authority` writes it. `accept_authority` consumes it. Offset 77."
             ],
             "type": "pubkey"
+          },
+          {
+            "name": "rent_usdc_per_sol",
+            "docs": [
+              "Ceiling for keeper rent reimbursement, in µUSDC per 1 SOL.",
+              "Not a live Jupiter price. Offset 109."
+            ],
+            "type": "u64"
           }
         ]
       }
