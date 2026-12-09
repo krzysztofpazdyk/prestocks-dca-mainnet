@@ -12,6 +12,7 @@ export const INIT_MINT_LIST_DISC = Uint8Array.from([231, 162, 47, 253, 4, 10, 14
 export const ADD_MINT_DISC = Uint8Array.from([171, 222, 111, 37, 60, 166, 208, 108]);
 export const RETIRE_MINT_DISC = Uint8Array.from([20, 141, 232, 95, 39, 103, 243, 236]);
 export const INITIALIZE_USER_DISC = Uint8Array.from([111, 17, 185, 250, 60, 122, 38, 254]);
+export const SET_RENT_CAP_DISC = Uint8Array.from([196, 192, 4, 147, 40, 160, 65, 118]);
 
 export const EMPTY_MINT_LIST_RENT = 716_280;
 export const MINT_ENTRY_RENT = 167_640;
@@ -90,6 +91,24 @@ export function addMintInstruction(
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     ],
     data: Buffer.from(ADD_MINT_DISC),
+  });
+}
+
+export function setRentCapInstruction(
+  programId: PublicKey,
+  authority: PublicKey,
+  rentUsdcPerSol: bigint,
+): TransactionInstruction {
+  const data = Buffer.alloc(16);
+  Buffer.from(SET_RENT_CAP_DISC).copy(data, 0);
+  data.writeBigUInt64LE(rentUsdcPerSol, 8);
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: authority, isSigner: true, isWritable: false },
+      { pubkey: configPda(programId), isSigner: false, isWritable: true },
+    ],
+    data,
   });
 }
 

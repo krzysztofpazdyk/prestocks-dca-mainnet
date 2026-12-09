@@ -673,6 +673,11 @@ const pl: Dict = {
   "settings.admin.mint": "Adres mintu",
   "settings.admin.sign": "Podpisz",
   "settings.admin.mintAuthority": "Mint authority nie jest wydawcą PreStocks.",
+  "settings.admin.rentCap": "Limit rentu (USD za SOL)",
+  "settings.admin.rentCapSave": "Zapisz",
+  "settings.admin.rentCapConfirm": "Ustawić limit rentu na {usd} USD za SOL? Potwierdź podpisem.",
+  "settings.admin.rentCapRange": "Limit musi być od 100 do 1000 USD za SOL.",
+  "settings.admin.rentCapUnknown": "Bieżący limit rentu jest niedostępny. Nic nie zostało przyjęte.",
   "tokens.listUnavailable": "Lista tokenów niedostępna",
   "budget.betaHour": "W becie ta kwota schodzi co godzinę.",
 };
@@ -1319,6 +1324,11 @@ const en: Dict = {
   "settings.admin.mint": "Mint address",
   "settings.admin.sign": "Sign",
   "settings.admin.mintAuthority": "Mint authority is not the PreStocks issuer.",
+  "settings.admin.rentCap": "Rent cap (USD per SOL)",
+  "settings.admin.rentCapSave": "Save",
+  "settings.admin.rentCapConfirm": "Set the rent cap to {usd} USD per SOL? Confirm with your signature.",
+  "settings.admin.rentCapRange": "The cap must be from 100 to 1000 USD per SOL.",
+  "settings.admin.rentCapUnknown": "The current rent cap is unavailable. Nothing was assumed.",
   "tokens.listUnavailable": "Token list unavailable",
   "budget.betaHour": "In beta this amount is spent every hour.",
 };
