@@ -24,7 +24,7 @@
     "@solana/wallet-adapter-solflare": "^0.6.34",
     "@solana/wallet-adapter-wallets": "^0.19.39",
     "@solana/web3.js": "^1.99.0",
-    "next": "16.3.5",
+    "next": "16.4.5",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "recharts": "^3.10.1"
@@ -38,5 +38,8 @@
     "eslint-config-next": "16.3.5",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "overrides": {
+    "protobufjs": "7.6.6"
   }
 }
