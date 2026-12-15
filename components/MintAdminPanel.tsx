@@ -229,7 +229,7 @@ export function MintAdminPanel() {
         return;
       }
       const ix = setRentCapInstruction(pid, publicKey, parsed.raw);
-      const sig = await predca.sendOwnerIxs([ix], "admin");
+      const sig = await predca.sendOwnerIxs([ix], "rent_cap");
       if (sig) {
         rentExpectRef.current = parsed.raw;
         rentDirtyRef.current = false;

@@ -177,5 +177,9 @@ test("the admin panel shows the chain cap and saves it only after confirmation",
   const ixAt = send.indexOf("setRentCapInstruction", parseAt);
   assert.ok(rentAt >= 0 && parseAt > rentAt && ixAt > parseAt);
   assert.match(send.slice(parseAt, ixAt), /if \(!parsed\.ok\)/);
-  assert.match(send, /sendOwnerIxs\(\[ix\], "admin"\)/);
+  const listAt = send.indexOf('pending.kind === "init"', rentAt);
+  assert.ok(listAt > ixAt);
+  assert.match(send.slice(rentAt, listAt), /sendOwnerIxs\(\[ix\], "rent_cap"\)/);
+  assert.doesNotMatch(send.slice(rentAt, listAt), /sendOwnerIxs\(\[ix\], "admin"\)/);
+  assert.match(send.slice(listAt), /sendOwnerIxs\(\[ix\], "admin"\)/);
 });

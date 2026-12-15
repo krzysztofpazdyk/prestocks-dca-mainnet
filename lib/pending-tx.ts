@@ -9,7 +9,8 @@ export type PendingTxKind =
   | "buy"
   | "deposits"
   | "exclusions"
-  | "admin";
+  | "admin"
+  | "rent_cap";
 
 export type PendingTxRecord = {
   signature: string;
@@ -76,6 +77,7 @@ const KINDS: ReadonlySet<string> = new Set([
   "deposits",
   "exclusions",
   "admin",
+  "rent_cap",
 ]);
 
 export function expiryFromHeight(heightAtTimeout: number): number {
