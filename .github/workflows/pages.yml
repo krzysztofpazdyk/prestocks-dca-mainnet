@@ -30,27 +30,91 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Require mainnet secrets
+        env:
+          NEXT_PUBLIC_RPC_URL: ${{ secrets.NEXT_PUBLIC_RPC_URL }}
+          NEXT_PUBLIC_DCA_API_URL: ${{ secrets.NEXT_PUBLIC_DCA_API_URL }}
+          NEXT_PUBLIC_KEEPER_URL: ${{ secrets.NEXT_PUBLIC_KEEPER_URL }}
+          NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY: ${{ secrets.NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY }}
+        run: |
+          set -euo pipefail
+          missing=0
+          if [ -z "${NEXT_PUBLIC_RPC_URL}" ]; then
+            echo "missing secret NEXT_PUBLIC_RPC_URL"
+            missing=1
+          fi
+          if [ -z "${NEXT_PUBLIC_DCA_API_URL}" ]; then
+            echo "missing secret NEXT_PUBLIC_DCA_API_URL"
+            missing=1
+          fi
+          if [ -z "${NEXT_PUBLIC_KEEPER_URL}" ]; then
+            echo "missing secret NEXT_PUBLIC_KEEPER_URL"
+            missing=1
+          fi
+          if [ -z "${NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY}" ]; then
+            echo "missing secret NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY"
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            echo "refusing to build without the four mainnet secrets"
+            exit 1
+          fi
+          # Shape only. Print the variable name, never the value.
+          node --input-type=module -e '
+            function fail(name) {
+              process.stdout.write("bad shape " + name + "\n");
+              process.exit(1);
+            }
+            const rpc = process.env.NEXT_PUBLIC_RPC_URL ?? "";
+            if (!rpc.startsWith("https://")) fail("NEXT_PUBLIC_RPC_URL");
+            let host = "";
+            try {
+              const u = new URL(rpc);
+              if (u.protocol !== "https:") fail("NEXT_PUBLIC_RPC_URL");
+              host = u.hostname.toLowerCase();
+            } catch {
+              fail("NEXT_PUBLIC_RPC_URL");
+            }
+            if (host !== "helius-rpc.com" && !host.endsWith(".helius-rpc.com")) {
+              fail("NEXT_PUBLIC_RPC_URL");
+            }
+            for (const name of ["NEXT_PUBLIC_DCA_API_URL", "NEXT_PUBLIC_KEEPER_URL"]) {
+              const value = process.env[name] ?? "";
+              if (!value.startsWith("https://")) fail(name);
+            }
+          '
+
       - name: Build static export
         run: npm run build
         env:
           # Public Privy App ID (not a secret). Same app as noir2.0; origin https://krzysztofpazdyk.github.io.
           NEXT_PUBLIC_PRIVY_APP_ID: cmuf3rgpj01rb0cjpl6ked6f4
-          # Demo TypeSafe key (M5): inlined into the client bundle on purpose until mainnet.
+          # Demo TypeSafe key (M5): inlined into the client bundle on purpose. Kept on mainnet by Chris's decision, 15.12.2026.
           NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY: ${{ secrets.NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY }}
-          # Build-time fallback; the live address comes from out/config.json below.
-          NEXT_PUBLIC_DCA_API_URL: https://predca-api.onrender.com
-          NEXT_PUBLIC_KEEPER_URL: https://predca-api.onrender.com/keeper
+          NEXT_PUBLIC_CLUSTER: mainnet
+          NEXT_PUBLIC_PREDCA_PROGRAM_ID: 4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF
+          NEXT_PUBLIC_USDC_MINT: EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
+          NEXT_PUBLIC_RPC_URL: ${{ secrets.NEXT_PUBLIC_RPC_URL }}
+          NEXT_PUBLIC_DCA_API_URL: ${{ secrets.NEXT_PUBLIC_DCA_API_URL }}
+          NEXT_PUBLIC_KEEPER_URL: ${{ secrets.NEXT_PUBLIC_KEEPER_URL }}
+
+      - name: Acceptance checks
+        run: node scripts/check-mainnet-bundle.mjs
 
       - name: Write runtime config.json
-        run: node scripts/write-runtime-config.mjs https://predca-api.onrender.com out/config.json
+        env:
+          NEXT_PUBLIC_DCA_API_URL: ${{ secrets.NEXT_PUBLIC_DCA_API_URL }}
+          NEXT_PUBLIC_KEEPER_URL: ${{ secrets.NEXT_PUBLIC_KEEPER_URL }}
+        run: |
+          node --input-type=module -e 'import {writeFileSync} from "node:fs"; import {acceptPublicUrl} from "./lib/public-url.mjs"; const dca = acceptPublicUrl(process.env.NEXT_PUBLIC_DCA_API_URL ?? ""); const keeper = acceptPublicUrl(process.env.NEXT_PUBLIC_KEEPER_URL ?? ""); if (!dca || !keeper) process.exit(1); writeFileSync("out/config.json", JSON.stringify({dcaApiUrl: dca, keeperUrl: keeper, updatedAt: new Date().toISOString()}, null, 2) + "\n");'
 
       - name: Check export paths
         run: |
           test -f out/index.html
           test -f out/config.json
-          grep -q '/prestocks-dca-noir/_next/' out/index.html
+          grep -q '/prestocks-dca-mainnet/_next/' out/index.html
           if grep -rqs 'prestocks-dca-noir3\.0' out; then echo 'old basePath in export'; exit 1; fi
-          grep -q 'predca-api.onrender.com/keeper' out/config.json
+          node --input-type=module -e 'import {readFileSync} from "node:fs"; const raw = readFileSync("out/config.json","utf8"); const banned = ["predca-api", "onrender.com"].join("."); if (raw.includes(banned)) { console.error("config.json contains a removed API host"); process.exit(1); } let cfg; try { cfg = JSON.parse(raw); } catch { console.error("config.json is not json"); process.exit(1); } const dca = typeof cfg.dcaApiUrl === "string" ? cfg.dcaApiUrl.trim() : ""; const keeper = typeof cfg.keeperUrl === "string" ? cfg.keeperUrl.trim() : ""; if (!dca || !keeper) { console.error("config.json missing dcaApiUrl or keeperUrl"); process.exit(1); }'
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

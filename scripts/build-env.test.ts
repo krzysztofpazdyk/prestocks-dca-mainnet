@@ -88,24 +88,49 @@ test("badge, usdc mint, and privy follow a provided env", () => {
   assert.equal(programId(MAINNET).toBase58(), MAINNET.NEXT_PUBLIC_PREDCA_PROGRAM_ID);
 });
 
-test("pages-mainnet workflow builds on dispatch and does not deploy", () => {
-  const yml = source("../.github/workflows/pages-mainnet.yml");
+test("pages workflow builds mainnet on dispatch and still deploys", () => {
   const pages = source("../.github/workflows/pages.yml");
-  assert.match(yml, /workflow_dispatch/);
-  assert.doesNotMatch(yml, /(^|\n)\s*push:/);
-  assert.doesNotMatch(yml, /pull_request/);
-  assert.doesNotMatch(yml, /deploy-pages/);
-  assert.doesNotMatch(yml, /upload-pages-artifact/);
-  assert.doesNotMatch(yml, /pages:\s*write/);
-  assert.match(yml, /upload-artifact@v4/);
-  assert.match(yml, /NEXT_PUBLIC_CLUSTER:\s*mainnet/);
-  assert.match(yml, /4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF/);
-  assert.match(yml, /EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/);
-  assert.match(yml, /secrets\.NEXT_PUBLIC_RPC_URL/);
-  assert.match(yml, /secrets\.NEXT_PUBLIC_DCA_API_URL/);
-  assert.match(yml, /secrets\.NEXT_PUBLIC_KEEPER_URL/);
-  assert.match(yml, /check-mainnet-bundle\.mjs/);
-  assert.doesNotMatch(yml, /predca-api\.onrender\.com/);
+  assert.match(pages, /workflow_dispatch/);
+  assert.doesNotMatch(pages, /(^|\n)\s*push:/);
+  assert.doesNotMatch(pages, /pull_request/);
   assert.match(pages, /deploy-pages@v4/);
   assert.match(pages, /upload-pages-artifact@v3/);
+  assert.match(pages, /NEXT_PUBLIC_CLUSTER:\s*mainnet/);
+  assert.match(pages, /4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF/);
+  assert.match(pages, /EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/);
+  assert.match(pages, /secrets\.NEXT_PUBLIC_RPC_URL/);
+  assert.match(pages, /secrets\.NEXT_PUBLIC_DCA_API_URL/);
+  assert.match(pages, /secrets\.NEXT_PUBLIC_KEEPER_URL/);
+  assert.match(pages, /check-mainnet-bundle\.mjs/);
+  assert.doesNotMatch(pages, /predca-api\.onrender\.com/);
+
+  const requireStart = pages.indexOf("name: Require mainnet secrets");
+  const buildStart = pages.indexOf("name: Build static export");
+  assert.ok(requireStart >= 0 && buildStart > requireStart);
+  const requireStep = pages.slice(requireStart, buildStart);
+  for (const name of [
+    "NEXT_PUBLIC_RPC_URL",
+    "NEXT_PUBLIC_DCA_API_URL",
+    "NEXT_PUBLIC_KEEPER_URL",
+    "NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY",
+  ]) {
+    assert.match(requireStep, new RegExp(`secrets\\.${name}`));
+    assert.match(requireStep, new RegExp(`missing secret ${name}`));
+  }
+
+  const acceptStart = pages.indexOf("name: Acceptance checks");
+  assert.ok(acceptStart > buildStart);
+  const buildStep = pages.slice(buildStart, acceptStart);
+  assert.match(
+    buildStep,
+    /NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY:\s*\$\{\{\s*secrets\.NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY\s*\}\}/,
+  );
+  assert.doesNotMatch(pages, /until mainnet/);
+
+  const checkStart = pages.indexOf("name: Check export paths");
+  const uploadStart = pages.indexOf("name: Upload Pages artifact");
+  assert.ok(checkStart > acceptStart && uploadStart > checkStart);
+  const checkStep = pages.slice(checkStart, uploadStart);
+  assert.match(checkStep, /\/prestocks-dca-mainnet\/_next\//);
+  assert.match(checkStep, /prestocks-dca-noir3/);
 });
