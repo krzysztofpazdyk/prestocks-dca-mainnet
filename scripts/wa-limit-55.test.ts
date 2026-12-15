@@ -320,11 +320,11 @@ test("price limit alert uses Warsaw time and disappears when the entry is cleare
   assert.equal(priceLimitAlert({ token: "Crusoe", entry: null, locale: "pl" }), null);
   assert.equal(
     skipReasonText("price_limit", "pl"),
-    "cena wzrosła o ponad 55% od poprzedniego zakupu, zakup wstrzymany",
+    "cena wzrosła ponad limit od poprzedniego zakupu (+55%, rośnie o kolejne 55% za każdy pełny dzień bez zakupu), zakup wstrzymany",
   );
   assert.equal(
     skipReasonText("price_limit", "en"),
-    "the price rose more than 55% since the previous buy, purchase paused",
+    "the price rose above the limit since the previous buy (+55%, growing by another 55% for each full day without a buy), purchase paused",
   );
 });
 
@@ -454,7 +454,7 @@ test("budget labels stay, and deposits, exclusions, and admin use their own copy
     hook.indexOf("async function sendOwnerIxs"),
     hook.indexOf("async function runWithdrawAll"),
   );
-  assert.match(send, /kind: "deposits" \| "exclusions" \| "admin"/);
+  assert.match(send, /kind: "deposits" \| "exclusions" \| "admin" \| "rent_cap"/);
   assert.doesNotMatch(send, /"budget"/);
   assert.match(send, /tx\.ok\.deposits/);
   assert.match(send, /tx\.ok\.exclusions/);
@@ -468,7 +468,13 @@ test("budget labels stay, and deposits, exclusions, and admin use their own copy
 
   assert.match(read("../components/DepositsSection.tsx"), /"deposits"/);
   assert.match(read("../components/ExclusionToggles.tsx"), /"exclusions"/);
-  assert.match(read("../components/MintAdminPanel.tsx"), /sendOwnerIxs\(\[ix\], "admin"\)/);
+  const panelSrc = read("../components/MintAdminPanel.tsx");
+  const rentAt = panelSrc.indexOf('pending.kind === "rent"');
+  const listAt = panelSrc.indexOf('pending.kind === "init"');
+  assert.ok(rentAt > 0 && listAt > rentAt);
+  assert.match(panelSrc.slice(rentAt, listAt), /sendOwnerIxs\(\[ix\], "rent_cap"\)/);
+  assert.doesNotMatch(panelSrc.slice(rentAt, listAt), /sendOwnerIxs\(\[ix\], "admin"\)/);
+  assert.match(panelSrc.slice(listAt), /sendOwnerIxs\(\[ix\], "admin"\)/);
 
   const readme = read("../README.md");
   assert.match(

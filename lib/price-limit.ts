@@ -61,13 +61,13 @@ export function priceLimitAlert(args: {
   if (args.locale === "en") {
     const lead = `${args.token} purchase paused by the price limit.`;
     const rest =
-      `The attempted price ${attemptUsd} USD is ${pct}% above the previous buy (${refUsd} USD; limit +55%). ` +
+      `The attempted price ${attemptUsd} USD is ${pct}% above the previous buy (${refUsd} USD; limit +55%, growing by another 55% for each full day without a buy). ` +
       `Auto-buy will try again next cycle. A manual buy of this token has no limit and sets a new reference price. ${when}`;
     return { lead, rest, text: `${lead} ${rest}`, pct, attemptUsd, refUsd, when };
   }
   const lead = `Zakup ${args.token} wstrzymany przez limit ceny.`;
   const rest =
-    `Cena próby ${attemptUsd} USD jest o ${pct}% wyższa niż przy poprzednim zakupie (${refUsd} USD; limit +55%). ` +
+    `Cena próby ${attemptUsd} USD jest o ${pct}% wyższa niż przy poprzednim zakupie (${refUsd} USD; limit +55%, rośnie o kolejne 55% za każdy pełny dzień bez zakupu). ` +
     `Automat spróbuje w kolejnym cyklu. Zakup ręczny tego tokenu nie ma limitu i ustawia nową cenę odniesienia. ${when}`;
   return { lead, rest, text: `${lead} ${rest}`, pct, attemptUsd, refUsd, when };
 }

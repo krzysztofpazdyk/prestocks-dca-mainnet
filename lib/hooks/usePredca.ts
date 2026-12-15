@@ -392,6 +392,8 @@ function pendingKindLabel(locale: Locale, kind: PendingTxKind): string {
       return translate(locale, "tx.kind.exclusions");
     case "admin":
       return translate(locale, "tx.kind.admin");
+    case "rent_cap":
+      return translate(locale, "tx.kind.rent_cap");
   }
 }
 
@@ -434,6 +436,8 @@ function successForRecord(rec: PendingTxRecord): string {
       return translate(locale, "tx.ok.exclusions");
     case "admin":
       return translate(locale, "tx.ok.admin");
+    case "rent_cap":
+      return translate(locale, "tx.ok.rent_cap");
     case "buy":
       return rec.amountUsd != null
         ? translate(locale, "tx.ok.buyConfirmed", {
@@ -1725,7 +1729,8 @@ function usePredcaImpl() {
         kind === "budget" ||
         kind === "deposits" ||
         kind === "exclusions" ||
-        kind === "admin"
+        kind === "admin" ||
+        kind === "rent_cap"
       ) {
         await refresh({ publish: true, nested: true, quiet: true });
         return;
@@ -2179,7 +2184,7 @@ function usePredcaImpl() {
 
   async function sendOwnerIxs(
     instructions: TransactionInstruction[],
-    kind: "deposits" | "exclusions" | "admin",
+    kind: "deposits" | "exclusions" | "admin" | "rent_cap",
   ): Promise<string | null> {
     if (!owner) {
       reportError(shown("tx.err.connectWallet"));
@@ -2190,7 +2195,9 @@ function usePredcaImpl() {
         ? "tx.ok.deposits"
         : kind === "exclusions"
           ? "tx.ok.exclusions"
-          : "tx.ok.admin";
+          : kind === "rent_cap"
+            ? "tx.ok.rent_cap"
+            : "tx.ok.admin";
     return withTx(() => sendWithdrawInstructions(instructions), translate(getLocaleSnapshot(), okKey), {
       kind,
     });
