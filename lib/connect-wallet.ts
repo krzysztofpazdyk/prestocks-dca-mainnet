@@ -88,10 +88,20 @@ export function nextConnectStep(input: {
 }
 
 /**
+ * Every adapter except Privy. Null and an empty name are not a wallet click.
+ * Phantom, Solflare, Jupiter, Backpack, and any other detected name count.
+ */
+export function isExternalWalletName(
+  name: string | null,
+  privyName = "Privy",
+): boolean {
+  return Boolean(name) && name !== privyName;
+}
+
+/**
  * Disconnect (`nextName == null`) ends a Privy session that is still open.
- * Picking Privy does not. Phantom and Solflare end it only when a session
- * may exist (`authenticated` or the Privy adapter is active). No second
- * logout button.
+ * Picking Privy does not. Any other wallet ends it when a session may exist
+ * (`authenticated` or the Privy adapter is active). No second logout button.
  */
 export function shouldEndPrivySession(input: {
   /** null = Disconnect. Otherwise the wallet the user just picked. */
@@ -105,21 +115,24 @@ export function shouldEndPrivySession(input: {
   const hasSession = input.privyAuthenticated || privyActive;
   if (!hasSession) return false;
   if (input.nextName == null) return true;
-  return input.nextName === "Phantom" || input.nextName === "Solflare";
+  return isExternalWalletName(input.nextName, privyName);
 }
 
 /**
- * Phantom and Solflare are the clicks that can end Privy.
+ * An external wallet click can end Privy.
  * Picking Privy, or dismissing the picker (`null`), does not.
  * A session must still exist — {@link armPrivyLogoutForChoice}.
  */
-export function externalWalletChoiceEndsPrivy(name: string | null): boolean {
-  return name === "Phantom" || name === "Solflare";
+export function externalWalletChoiceEndsPrivy(
+  name: string | null,
+  privyName = "Privy",
+): boolean {
+  return isExternalWalletName(name, privyName);
 }
 
 /**
- * Logout only when this click is external and a Privy session may exist.
- * `privyReady === false` still arms Phantom/Solflare: the session is unknown,
+ * Logout only when this click is an external wallet and a Privy session may exist.
+ * `privyReady === false` still arms that click: the session is unknown,
  * so the next Privy login must be a fresh OTP. Omit it to keep the session check.
  * Picking Privy never arms.
  */
@@ -130,7 +143,7 @@ export function armPrivyLogoutForChoice(input: {
   privyName?: string;
   privyReady?: boolean;
 }): boolean {
-  if (!externalWalletChoiceEndsPrivy(input.nextName)) return false;
+  if (!externalWalletChoiceEndsPrivy(input.nextName, input.privyName)) return false;
   if (input.privyReady === false) return true;
   return shouldEndPrivySession({
     nextName: input.nextName,
@@ -205,7 +218,7 @@ export function failShowsError(input: {
 }
 
 /**
- * Privy logout can clear the selected name after Phantom or Solflare has
+ * Privy logout can clear the selected name after an external wallet has
  * settled, without disconnecting that adapter. Put the name back.
  * An extension lock clears the adapter key — leave it. Rozłącz and a newer
  * wallet choice are not restored.
@@ -268,7 +281,7 @@ export function walletButtonLabel(input: {
 }
 
 /**
- * One Privy logout for a single Phantom/Solflare click.
+ * One Privy logout for a single external-wallet click.
  * Success, rejection, timeout, and cancel all call {@link OnceTask.start}.
  */
 export type OnceTask = {
@@ -660,7 +673,7 @@ export async function runConnectJob(rt: ConnectRuntime): Promise<void> {
 }
 
 /**
- * One Phantom/Solflare attempt: connect job, then a single logout.
+ * One external-wallet attempt: connect job, then a single logout.
  * Failure and timeout always start `logout`. Cancel starts it unless
  * `logoutOnCancel` is false. The connected callback runs before logout resolves.
  */

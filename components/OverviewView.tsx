@@ -24,8 +24,6 @@ import { emptyExcludeBitmap } from "@/lib/mainnet-ix";
 import { PriceLimitNotice } from "@/components/PriceLimitNotice";
 import { useTokenRegistry } from "@/lib/hooks/useTokenRegistry";
 import { readExclusions } from "@/lib/exclusions";
-import { readRiskAck } from "@/lib/risk-ack";
-import { MainnetPanels } from "@/components/MainnetPanels";
 import {
   DUST,
   pnlSummary,
@@ -54,7 +52,6 @@ import {
   manualLegUsd,
   parseManualTotalUsd,
 } from "@/lib/beta-limits";
-import { BetaBanner } from "@/components/BetaBanner";
 import { useBeta } from "@/lib/hooks/useBeta";
 import { formatWeeklyDraft } from "@/lib/settings-weekly";
 import {
@@ -689,12 +686,6 @@ export function OverviewView() {
         return;
       }
       if (isMainnetCluster()) {
-        const store = typeof localStorage === "undefined" ? null : localStorage;
-        if (!ownerBase58 || !readRiskAck(store, ownerBase58)) {
-          setPurchaseTone("fail");
-          showPurchase({ key: "mainnet.risksNeedAck" });
-          return;
-        }
         const priceMissing =
           predca.jupPrices.source === "unavailable" ||
           tokenNames.some((name) => predca.jupPrices.quotes[name]?.usdPrice == null);
@@ -1009,15 +1000,11 @@ export function OverviewView() {
       ? { text: t("overview.noMintHint"), className: "text-[#fbbf24]" }
       : null;
 
-  const latestFee = autoBuy.fees.at(-1)?.feeUsd;
-  const bannerFee = typeof latestFee === "number" && latestFee > 0 ? latestFee : null;
   const autoBudgetUsd =
     predca.weeklyBudgetUsd != null ? predca.weeklyBudgetUsd : purchaseAmount;
 
   return (
     <div className="space-y-5">
-      <BetaBanner feeUsd={bannerFee} />
-      {isMainnetCluster() ? <MainnetPanels owner={ownerBase58} /> : null}
       {predca.accountUpdating ? (
         <p className="rounded border border-[#fbbf2444] bg-[#141820] px-4 py-3 text-sm leading-relaxed text-[#fbbf24]">
           {t("account.updating")}
