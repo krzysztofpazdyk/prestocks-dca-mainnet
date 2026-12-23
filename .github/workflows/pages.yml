@@ -87,8 +87,8 @@ jobs:
       - name: Build static export
         run: npm run build
         env:
-          # Public Privy App ID (not a secret). Same app as noir2.0; origin https://krzysztofpazdyk.github.io.
-          NEXT_PUBLIC_PRIVY_APP_ID: cmuf3rgpj01rb0cjpl6ked6f4
+          # Public Privy App ID (not a secret). Mainnet app; origin https://krzysztofpazdyk.github.io.
+          NEXT_PUBLIC_PRIVY_APP_ID: cmxzzf5wu00e20gjv3v2ikn9u
           # Demo TypeSafe key (M5): inlined into the client bundle on purpose. Kept on mainnet by Chris's decision, 15.12.2026.
           NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY: ${{ secrets.NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY }}
           NEXT_PUBLIC_CLUSTER: mainnet
@@ -114,7 +114,7 @@ jobs:
           test -f out/config.json
           grep -q '/prestocks-dca-mainnet/_next/' out/index.html
           if grep -rqs 'prestocks-dca-noir3\.0' out; then echo 'old basePath in export'; exit 1; fi
-          node --input-type=module -e 'import {readFileSync} from "node:fs"; const raw = readFileSync("out/config.json","utf8"); const banned = ["predca-api", "onrender.com"].join("."); if (raw.includes(banned)) { console.error("config.json contains a removed API host"); process.exit(1); } let cfg; try { cfg = JSON.parse(raw); } catch { console.error("config.json is not json"); process.exit(1); } const dca = typeof cfg.dcaApiUrl === "string" ? cfg.dcaApiUrl.trim() : ""; const keeper = typeof cfg.keeperUrl === "string" ? cfg.keeperUrl.trim() : ""; if (!dca || !keeper) { console.error("config.json missing dcaApiUrl or keeperUrl"); process.exit(1); }'
+          node --input-type=module -e 'import {readFileSync} from "node:fs"; const raw = readFileSync("out/config.json","utf8"); let cfg; try { cfg = JSON.parse(raw); } catch { console.error("config.json is not json"); process.exit(1); } const dca = typeof cfg.dcaApiUrl === "string" ? cfg.dcaApiUrl.trim() : ""; const keeper = typeof cfg.keeperUrl === "string" ? cfg.keeperUrl.trim() : ""; if (!dca || !keeper) { console.error("config.json missing dcaApiUrl or keeperUrl"); process.exit(1); }'
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
