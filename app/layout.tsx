@@ -9,6 +9,7 @@ import {
   AutoWeeklyBuyProvider,
 } from "@/lib/hooks/useAutoWeeklyBuy";
 import { Nav } from "@/components/Nav";
+import { OkMsgRouteReset } from "@/components/OkMsgRouteReset";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -32,14 +33,15 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="pl"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      lang="en"
+      className={`${geistSans.variable} ${geistMono.variable} min-h-dvh antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#0c0e12] text-[#e8eef5]">
+      <body className="flex min-h-dvh flex-col bg-[#0c0e12] text-[#e8eef5]">
         <PrivyClientProvider>
           <SolanaWalletProvider>
             <I18nProvider>
               <AutoWeeklyBuyProvider>
+                <OkMsgRouteReset />
                 <Nav />
                 <AutoWeeklyBuyBanner />
                 <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">

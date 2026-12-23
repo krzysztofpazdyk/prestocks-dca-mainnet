@@ -303,7 +303,7 @@ test("6019 retries once and 59-byte 6020, 6022, or 3003 is the updating state", 
     assert.doesNotMatch(text, /keeper/i);
     assert.doesNotMatch(text, /\bSOL\b/);
   }
-  assert.equal(parseAnchorError(new Error("Error Number: 6023")), translate("pl", "tx.err.vaultNotEmpty"));
+  assert.equal(parseAnchorError(new Error("Error Number: 6023")), translate("en", "tx.err.vaultNotEmpty"));
 });
 
 function eventBody(name: string, fields: Record<string, unknown>): string {

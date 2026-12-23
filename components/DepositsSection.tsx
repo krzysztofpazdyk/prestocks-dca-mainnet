@@ -117,7 +117,6 @@ export function DepositsSection() {
   return (
     <section className="space-y-3 rounded-lg border border-[#1e2633] bg-[#141820] p-5">
       <h2 className="text-[11px] uppercase tracking-[0.15em] text-[#2dd4bf]">{t("settings.deposits.title")}</h2>
-      <p className="text-xs text-[#8b95a8]">{t("settings.deposits.note")}</p>
       {rows.length === 0 ? (
         <p className="text-xs text-[#8b95a8]">{t("settings.deposits.empty")}</p>
       ) : (

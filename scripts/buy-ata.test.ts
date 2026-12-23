@@ -92,7 +92,7 @@ test("polling confirms, rejects a failed signature, and times out", async () => 
         SIG,
         { sleep: async () => {}, now: () => 0 },
       ),
-    /Transakcja odrzucona\./,
+    /Transaction rejected\./,
   );
 
   let now = 0;

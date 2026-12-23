@@ -505,19 +505,19 @@ test("fetchMockTokenBalances uses one batched read, null is zero, and 429 is not
 
 test("429 inside a signature is not an RPC disconnect", () => {
   const buried = `signature ${"5".repeat(40)}429${"5".repeat(40)} failed locally`;
-  assert.equal(parseAnchorError(new Error(buried)).includes("Brak połączenia z RPC"), false);
-  assert.match(parseAnchorError(new Error("HTTP 429 Too Many Requests")), /Brak połączenia z RPC/);
-  assert.match(parseAnchorError(new Error("429")), /Brak połączenia z RPC/);
-  assert.match(parseAnchorError({ message: "busy", status: 429 }), /Brak połączenia z RPC/);
+  assert.equal(parseAnchorError(new Error(buried)).includes("No RPC connection"), false);
+  assert.match(parseAnchorError(new Error("HTTP 429 Too Many Requests")), /No RPC connection/);
+  assert.match(parseAnchorError(new Error("429")), /No RPC connection/);
+  assert.match(parseAnchorError({ message: "busy", status: 429 }), /No RPC connection/);
   assert.match(
     parseAnchorError({ message: "busy", statusCode: 429 }),
-    /Brak połączenia z RPC/,
+    /No RPC connection/,
   );
   assert.match(
     parseAnchorError({ message: "busy", response: { status: 429 } }),
-    /Brak połączenia z RPC/,
+    /No RPC connection/,
   );
-  assert.match(parseAnchorError(new Error("failed to fetch")), /Brak połączenia z RPC/);
+  assert.match(parseAnchorError(new Error("failed to fetch")), /No RPC connection/);
 });
 
 test("new copy exists in Polish and English", () => {

@@ -93,17 +93,17 @@ test("locale store reads storage, defaults, and notifies on write", () => {
     seen.push(readStoredLocale());
   });
   try {
-    assert.equal(readStoredLocale(), "pl");
-    assert.equal(getLocaleSnapshot(), "pl");
-    localStorage.setItem(LOCALE_STORAGE_KEY, "nope");
-    assert.equal(readStoredLocale(), "pl");
+    assert.equal(readStoredLocale(), "en");
+    assert.equal(getLocaleSnapshot(), "en");
+    localStorage.setItem(LOCALE_STORAGE_KEY, "pl");
+    assert.equal(readStoredLocale(), "en");
     localStorage.setItem(LOCALE_STORAGE_KEY, "en");
     assert.equal(getLocaleSnapshot(), "en");
     writeStoredLocale("pl");
-    assert.equal(localStorage.getItem(LOCALE_STORAGE_KEY), "pl");
-    assert.deepEqual(seen, ["pl"]);
+    assert.equal(localStorage.getItem(LOCALE_STORAGE_KEY), "en");
+    assert.deepEqual(seen, ["en"]);
     emitLocaleChange();
-    assert.deepEqual(seen, ["pl", "pl"]);
+    assert.deepEqual(seen, ["en", "en"]);
   } finally {
     stop();
     storage.restore();
@@ -114,9 +114,10 @@ test("i18n provider subscribes to the locale store and still sets document lang"
   assert.match(i18n, /useSyncExternalStore\(\s*subscribeLocale/);
   assert.match(i18n, /getLocaleServerSnapshot/);
   assert.doesNotMatch(i18n, /setLocaleState/);
-  assert.match(i18n, /writeStoredLocale\(next\)/);
-  assert.match(i18n, /document\.documentElement\.lang = next/);
-  assert.match(i18n, /document\.documentElement\.lang = locale/);
+  assert.match(i18n, /writeStoredLocale\("en"\)/);
+  assert.match(i18n, /document\.documentElement\.lang = "en"/);
+  assert.doesNotMatch(i18n, /document\.documentElement\.lang = next/);
+  assert.doesNotMatch(i18n, /document\.documentElement\.lang = locale/);
   assert.match(i18n, /export function useI18n/);
   assert.match(i18n, /export function I18nProvider/);
 });

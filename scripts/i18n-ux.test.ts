@@ -138,10 +138,10 @@ test("Overview stays English in the Polish dictionary", () => {
   assert.equal(values("prices.lastRead")[0], "ostatni odczyt · {time}");
   assert.equal(values("overview.kicker").length, 0);
   assert.deepEqual(values("pnl.title"), [
-    "Profit/loss made by PreStocks DCA application",
-    "Profit/loss made by PreStocks DCA application",
+    "Profit and loss",
+    "Profit and loss",
   ]);
-  assert.deepEqual(values("positions.outsideApp"), ["spoza aplikacji", "spoza aplikacji"]);
+  assert.deepEqual(values("positions.outsideApp"), ["spoza aplikacji", "outside the app"]);
   assert.equal(values("pnl.legacyNote")[1], "PnL available for purchases at market price (coming soon).");
   assert.deepEqual(values("pnl.details"), ["Dodatkowe informacje", "Additional Info"]);
   assert.deepEqual(values("pnl.hideDetails"), ["Ukryj dodatkowe informacje", "Hide additional info"]);

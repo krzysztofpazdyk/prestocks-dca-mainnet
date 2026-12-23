@@ -122,7 +122,7 @@ test("any status-read error stays pending until the limit", async () => {
 
 test("a failed signature uses Anchor logs, and keeps the old text without them", async () => {
   const reason = reasonFromAnchorLogs(VAULT_LOGS);
-  assert.equal(reason, "Niewystarczające saldo w vault.");
+  assert.equal(reason, "Not enough balance in the vault.");
   assert.equal(reasonFromAnchorLogs([]), null);
   assert.equal(reasonFromAnchorLogs(["Program log: something else failed"]), null);
 
@@ -152,7 +152,7 @@ test("a failed signature uses Anchor logs, and keeps the old text without them",
       if (!(err instanceof SignatureFailedError)) return false;
       assert.equal(err.signature, SIG);
       assert.equal(err.onChainReject, true);
-      assert.equal(err.message, `Niewystarczające saldo w vault. ${SIG}`);
+      assert.equal(err.message, `Not enough balance in the vault. ${SIG}`);
       assert.equal(isOnChainSignatureReject(err), true);
       assert.equal(isUnconfirmedTimeout(err), null);
       assert.equal(isStaleBlockhashError(err), false);
@@ -179,7 +179,7 @@ test("a failed signature uses Anchor logs, and keeps the old text without them",
       (err: unknown) => {
         assert.equal(err instanceof SignatureFailedError, true);
         if (!(err instanceof SignatureFailedError)) return false;
-        assert.equal(err.message, `Transakcja odrzucona. ${SIG}`);
+        assert.equal(err.message, `Transaction rejected. ${SIG}`);
         assert.equal(isOnChainSignatureReject(err), true);
         return true;
       },

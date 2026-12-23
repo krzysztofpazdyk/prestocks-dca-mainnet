@@ -185,8 +185,8 @@ describe("faucet confirm", { concurrency: false }, () => {
           () => claimFaucetUsdc(WALLET, claimOpts(ctx, ticks)),
           (err: unknown) => {
             assert.ok(err instanceof Error);
-            assert.equal(err.message, UNCONFIRMED_PL);
-            assert.equal(err.message, translate("pl", "faucet.unconfirmed"));
+            assert.equal(err.message, UNCONFIRMED_EN);
+            assert.equal(err.message, translate("en", "faucet.unconfirmed"));
             assert.doesNotMatch(err.message, /API timeout/);
             return true;
           },
@@ -280,7 +280,7 @@ describe("faucet confirm", { concurrency: false }, () => {
           () => claimFaucetUsdc(WALLET, claimOpts(ctx, ticks)),
           (err: unknown) => {
             assert.ok(err instanceof Error);
-            assert.equal(err.message, UNCONFIRMED_PL);
+            assert.equal(err.message, UNCONFIRMED_EN);
             assert.doesNotMatch(err.message, /Faucet mint timed out/);
             return true;
           },
@@ -408,7 +408,7 @@ describe("faucet confirm", { concurrency: false }, () => {
           () => claimFaucetUsdc(WALLET, claimOpts(ctx, ticks)),
           (err: unknown) => {
             assert.ok(err instanceof Error);
-            assert.equal(err.message, UNCONFIRMED_PL);
+            assert.equal(err.message, UNCONFIRMED_EN);
             assert.doesNotMatch(err.message, /nieosiągalny|unreachable|API timeout/);
             return true;
           },
@@ -440,7 +440,7 @@ describe("faucet confirm", { concurrency: false }, () => {
           () => claimFaucetUsdc(WALLET, claimOpts(ctx, ticks)),
           (err: unknown) => {
             assert.ok(err instanceof Error);
-            assert.equal(err.message, UNCONFIRMED_PL);
+            assert.equal(err.message, UNCONFIRMED_EN);
             return true;
           },
         );

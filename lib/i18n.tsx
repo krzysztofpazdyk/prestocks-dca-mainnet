@@ -69,8 +69,6 @@ const pl: Dict = {
   "overview.noMintHint":
     "Ustaw NEXT_PUBLIC_USDC_MINT na lokalny mock mint.",
   "overview.rpcStale": "ostatni odczyt",
-  "overview.clusterMainnet":
-    "Uwaga: RPC wygląda na Mainnet — ta aplikacja nie działa na tej sieci. Sprawdź NEXT_PUBLIC_RPC_URL.",
   "overview.clusterNotDevnet":
     "Uwaga: nieoczekiwana sieć, genesis RPC = {genesis}. Sprawdź sieć / RPC.",
 
@@ -88,6 +86,7 @@ const pl: Dict = {
   "predca.refresh": "Odśwież",
   "predca.loading": "Ładowanie…",
   "predca.budget": "Budżet dzienny",
+  "predca.budgetOnChain": "on-chain {amount}",
   "predca.vault": "Vault",
   "predca.depositTitle": "Wpłata",
   "predca.withdrawTitle": "Wypłata",
@@ -98,6 +97,7 @@ const pl: Dict = {
   "deposit.feeHint":
     "Opłata za zakup = rzeczywisty koszt sieci Solana, zwykle poniżej 0,01 USD, maks. 0,10 USD.",
   "predca.withdraw": "Wypłać",
+  "withdraw.sending": "Wysyłam…",
   "predca.withdrawAll": "Wypłać wszystko",
   "predca.withdrawAllClose": "Wypłać i zamknij konto",
   "predca.withdrawAllPreview": "≈ {amount} USDC",
@@ -318,7 +318,7 @@ const pl: Dict = {
     "Zakup z vaulta: czekam na potwierdzenie transakcji.",
 
   "settings.title": "Ustawienia",
-  "settings.weeklyAmount": "Dzienna kwota (USDC)",
+  "settings.weeklyAmount": "Budżet dzienny (USDC)",
   "settings.weeklyInvalid": "Podaj kwotę ≥ 1 USDC, max 2 miejsca po przecinku.",
   "settings.weeklyAtEnable":
     "Zapis lokalny od razu (bez portfela — do pierwszego połączenia). Bez konta Predca kwota on-chain powstaje przy wpłacie na Overview.",
@@ -390,6 +390,7 @@ const pl: Dict = {
   "settings.hide": "Ukryj",
   "settings.saveKeys": "Zapisz klucze w localStorage",
   "settings.keysSaved": "Zapisano w localStorage ✓",
+  "settings.byokSaveFailed": "Nie udało się zapisać kluczy w tej przeglądarce.",
 
   "history.title": "Historia",
   "history.connectHint":
@@ -462,7 +463,7 @@ const pl: Dict = {
   "prices.lastRead": "ostatni odczyt · {time}",
   "prices.refresh": "Odśwież ceny",
 
-  "pnl.title": "Profit/loss made by PreStocks DCA application",
+  "pnl.title": "Profit and loss",
   "pnl.total": "Łącznie",
   "pnl.atCostValue": "Wartość po koszcie: {value}",
   "pnl.legacyNote": "PnL dostępny dla zakupów po cenie rynkowej (wkrótce).",
@@ -722,8 +723,6 @@ const en: Dict = {
   "overview.noMintHint":
     "Set NEXT_PUBLIC_USDC_MINT to a local mock mint.",
   "overview.rpcStale": "last read",
-  "overview.clusterMainnet":
-    "Warning: RPC looks like Mainnet — this app does not run on that network. Check NEXT_PUBLIC_RPC_URL.",
   "overview.clusterNotDevnet":
     "Warning: unexpected network, RPC genesis = {genesis}. Check network / RPC.",
 
@@ -741,6 +740,7 @@ const en: Dict = {
   "predca.refresh": "Refresh",
   "predca.loading": "Loading…",
   "predca.budget": "Daily budget",
+  "predca.budgetOnChain": "on-chain {amount}",
   "predca.vault": "Vault",
   "predca.depositTitle": "Deposit",
   "predca.withdrawTitle": "Withdraw",
@@ -751,6 +751,7 @@ const en: Dict = {
   "deposit.feeHint":
     "Purchase fee = the actual Solana network cost, usually under 0.01 USD, max 0.10 USD.",
   "predca.withdraw": "Withdraw",
+  "withdraw.sending": "Sending...",
   "predca.withdrawAll": "Withdraw all",
   "predca.withdrawAllClose": "Withdraw and close account",
   "predca.withdrawAllPreview": "≈ {amount} USDC",
@@ -971,7 +972,7 @@ const en: Dict = {
     "Vault purchase: waiting for the transaction to confirm.",
 
   "settings.title": "Settings",
-  "settings.weeklyAmount": "Daily amount (USDC)",
+  "settings.weeklyAmount": "Daily budget (USDC)",
   "settings.weeklyInvalid": "Enter an amount ≥ 1 USDC, at most 2 decimals.",
   "settings.weeklyAtEnable":
     "Saved locally right away (without a wallet — until the first connection). Until a Predca account exists, the on-chain amount is set by the deposit on Overview.",
@@ -1043,6 +1044,7 @@ const en: Dict = {
   "settings.hide": "Hide",
   "settings.saveKeys": "Save keys to localStorage",
   "settings.keysSaved": "Saved to localStorage ✓",
+  "settings.byokSaveFailed": "Could not save the keys in this browser.",
 
   "history.title": "History",
   "history.connectHint":
@@ -1090,7 +1092,7 @@ const en: Dict = {
   "positions.legacyHint":
     "Earlier buys minted tokens 1:1 to USDC — they are valued at cost.",
   "positions.mismatch": "Token balance differs from purchase history.",
-  "positions.outsideApp": "spoza aplikacji",
+  "positions.outsideApp": "outside the app",
   "positions.outsideAppCount": "incl. {units} outside the app",
   "runPrice.loading": "purchase price is loading",
   "runPrice.unknown": "—",
@@ -1115,7 +1117,7 @@ const en: Dict = {
   "prices.lastRead": "last read · {time}",
   "prices.refresh": "Refresh prices",
 
-  "pnl.title": "Profit/loss made by PreStocks DCA application",
+  "pnl.title": "Profit and loss",
   "pnl.total": "Total",
   "pnl.atCostValue": "Value at cost: {value}",
   "pnl.legacyNote": "PnL available for purchases at market price (coming soon).",
@@ -1358,9 +1360,9 @@ export function translate(
   return interpolate(raw, vars);
 }
 
-/** Sentence for a toast or error, in the language active when it is shown. */
+/** Sentence for a toast or error. The app is English-only. */
 export function shown(key: string, vars?: Vars): string {
-  return translate(getLocaleSnapshot(), key, vars);
+  return translate("en", key, vars);
 }
 
 /**
@@ -1386,8 +1388,7 @@ type I18nContextValue = {
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  // Server and the hydration render use DEFAULT_LOCALE. The stored language
-  // is applied on the client snapshot, immediately after hydration.
+  // Subscribe so storage events still notify, then ignore them. Locale is English.
   const locale = useSyncExternalStore(
     subscribeLocale,
     getLocaleSnapshot,
@@ -1402,17 +1403,18 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   syncNumberLocale(browserNumbers);
 
   useEffect(() => {
-    document.documentElement.lang = locale;
+    document.documentElement.lang = "en";
   }, [locale]);
 
   const setLocale = useCallback((next: Locale) => {
-    writeStoredLocale(next);
-    document.documentElement.lang = next;
+    void next;
+    writeStoredLocale("en");
+    document.documentElement.lang = "en";
   }, []);
 
   const t = useCallback(
-    (key: string, vars?: Vars) => translate(locale, key, vars),
-    [locale],
+    (key: string, vars?: Vars) => translate("en", key, vars),
+    [],
   );
 
   const value = useMemo(

@@ -52,8 +52,7 @@ export function SolanaWalletProvider({ children }: { children: ReactNode }) {
   if (issue) {
     return (
       <div className="mx-auto max-w-xl space-y-2 px-4 py-10 text-sm">
-        <p className="text-[#fbbf24]">{configIssueMessage(issue, "pl")}</p>
-        <p className="text-[#e8eef5]">{configIssueMessage(issue, "en")}</p>
+        <p className="text-[#fbbf24]">{configIssueMessage(issue, "en")}</p>
       </div>
     );
   }

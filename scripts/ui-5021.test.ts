@@ -150,8 +150,8 @@ test("history no longer shows the entry count", () => {
   }
   assert.doesNotMatch(historySrc, /historyEntriesLine|historyEntryForm|<h1/);
   assert.doesNotMatch(historyLib, /historyEntriesLine|historyEntryForm|history\.entries/);
-  assert.match(historySrc, /intro != null \? \(/);
-  assert.match(historySrc, /<p className="text-xs text-\[#8b95a8\]">\{intro\}<\/p>/);
+  assert.doesNotMatch(historySrc, /\{intro\}/);
+  assert.match(historySrc, /ConnectWalletButton/);
   assert.match(historySrc, /t\("history\.loading"\)/);
   assert.match(historySrc, /t\("history\.noRuns"\)/);
   assert.match(historySrc, /t\("history\.notReady"\)/);

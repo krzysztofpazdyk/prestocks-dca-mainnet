@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RUN_INDEX_TAKEN_MSG } from "../lib/predca";
+import { translate } from "../lib/i18n";
 import {
-  BUY_ALREADY_IN_FLIGHT_MSG,
   leaveManualBuy,
   noteUnconfirmedRunIndex,
   recoverRunCollision,
@@ -105,7 +104,7 @@ test("collision on an index this card created does not submit the next one", asy
       }),
     (err: unknown) => {
       assert.ok(err instanceof Error);
-      assert.equal(err.message, BUY_ALREADY_IN_FLIGHT_MSG);
+      assert.equal(err.message, translate("en", "tx.err.buyInFlight"));
       return true;
     },
   );
@@ -144,7 +143,7 @@ test("a keeper collision retries once and then that index is ours", async () => 
       }),
     (err: unknown) => {
       assert.ok(err instanceof Error);
-      assert.equal(err.message, BUY_ALREADY_IN_FLIGHT_MSG);
+      assert.equal(err.message, translate("en", "tx.err.buyInFlight"));
       return true;
     },
   );
@@ -169,7 +168,7 @@ test("missing or same retry index stops without another submit", async () => {
         }),
       (err: unknown) => {
         assert.ok(err instanceof Error);
-        assert.equal(err.message, RUN_INDEX_TAKEN_MSG);
+        assert.equal(err.message, translate("en", "auto.error.predca.6004"));
         return true;
       },
     );
@@ -199,7 +198,7 @@ test("a Kup confirm timeout records the index and does not buy the next one", as
       }),
     (caught: unknown) => {
       assert.ok(caught instanceof Error);
-      assert.equal(caught.message, BUY_ALREADY_IN_FLIGHT_MSG);
+      assert.equal(caught.message, translate("en", "tx.err.buyInFlight"));
       return true;
     },
   );

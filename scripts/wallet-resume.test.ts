@@ -25,12 +25,17 @@ test("wallet-adapter stores the name as JSON", () => {
   );
 });
 
-test("only Phantom and Solflare use adapter autoConnect", () => {
+test("installed Wallet Standard wallets use adapter autoConnect, Privy does not", () => {
   assert.equal(adapterAutoConnectFor("Phantom"), true);
   assert.equal(adapterAutoConnectFor("Solflare"), true);
+  assert.equal(adapterAutoConnectFor("Jupiter Mobile"), true);
+  assert.equal(adapterAutoConnectFor("Jupiter"), true);
+  assert.equal(adapterAutoConnectFor("  Backpack  "), true);
   assert.equal(adapterAutoConnectFor("Privy"), false);
+  assert.equal(adapterAutoConnectFor(" Privy "), false);
   assert.equal(adapterAutoConnectFor(null), false);
   assert.equal(adapterAutoConnectFor(""), false);
+  assert.equal(adapterAutoConnectFor("   "), false);
 });
 
 test("Privy session restores only for the last Privy wallet", () => {

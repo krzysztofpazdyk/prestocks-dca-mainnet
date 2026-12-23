@@ -60,9 +60,7 @@ if (!text.includes(PROGRAM)) {
 if (!text.includes("6.0.6")) {
   failures.push("APP_VERSION 6.0.6 missing from the client bundle");
 }
-if (!/\bMAINNET\b/.test(text)) {
-  failures.push("MAINNET badge missing from the client bundle");
-}
+// The header no longer shows a MAINNET badge. Cluster is still inlined above.
 // Audited bug: a default like `e=r.env`. Skip library checks (`!==r.env`,
 // `$.env[key]`), the webpack polyfill `a.env={}`, and `environment`.
 if (/process\.env(?![\w.[])/.test(text)) {

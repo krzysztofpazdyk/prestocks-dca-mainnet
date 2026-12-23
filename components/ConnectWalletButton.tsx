@@ -40,6 +40,7 @@ import {
 } from "@/lib/connect-wallet";
 import {
   extraInstalledWallets,
+  pickerNameOrder,
   pickerShouldClose,
   pickerShouldOpenForError,
   settleDepsChanged,
@@ -490,9 +491,7 @@ function Placeholder({ label }: { label: string }) {
 }
 
 function isDetected(ready: WalletReadyState | undefined): boolean {
-  return (
-    ready === WalletReadyState.Installed || ready === WalletReadyState.Loadable
-  );
+  return ready === WalletReadyState.Installed;
 }
 
 export function ConnectWalletButton() {
@@ -835,6 +834,19 @@ function ConnectUi({ job, privy }: { job: ConnectJob; privy: PrivyUi | null }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [pickerOpen, menuOpen, dismissPicker]);
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onPointerDown(event: MouseEvent) {
+      const root = rootRef.current;
+      const target = event.target;
+      if (root && target instanceof Node && root.contains(target)) return;
+      setMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [menuOpen]);
+
   function openPrimary() {
     job.clearError();
     if (shownConnected) {
@@ -867,9 +879,14 @@ function ConnectUi({ job, privy }: { job: ConnectJob; privy: PrivyUi | null }) {
     (item) => item.adapter.name === PRIVY_WALLET_NAME,
   );
   const standardWallets = extraInstalledWallets(job.wallets);
+  const pickerOrder = pickerNameOrder(job.wallets);
+
+  function readyHint(ready: WalletReadyState | undefined): string {
+    return isDetected(ready) ? t("connect.detected") : t("connect.notDetected");
+  }
 
   return (
-    <div className="relative">
+    <div className="relative" ref={rootRef}>
       <button
         type="button"
         className="wallet-adapter-button wallet-adapter-button-trigger"
@@ -961,45 +978,44 @@ function ConnectUi({ job, privy }: { job: ConnectJob; privy: PrivyUi | null }) {
                   </button>
                 </div>
                 <div className="flex flex-col gap-2 px-5 pb-5">
-                    <WalletRow
-                      name={PHANTOM}
-                      icon={phantom?.adapter.icon}
-                      hint={
-                        isDetected(phantom?.readyState)
-                          ? t("connect.detected")
-                          : t("connect.notDetected")
+                    {pickerOrder.map((name) => {
+                      if (name === PHANTOM || name === SOLFLARE) {
+                        const item = name === PHANTOM ? phantom : solflare;
+                        return (
+                          <WalletRow
+                            key={name}
+                            name={name}
+                            icon={item?.adapter.icon}
+                            hint={readyHint(item?.readyState)}
+                            testId={
+                              name === PHANTOM
+                                ? "connect-option-phantom"
+                                : "connect-option-solflare"
+                            }
+                            onClick={() => choose(name)}
+                          />
+                        );
                       }
-                      testId="connect-option-phantom"
-                      onClick={() => choose(PHANTOM)}
-                    />
-                    <WalletRow
-                      name={SOLFLARE}
-                      icon={solflare?.adapter.icon}
-                      hint={
-                        isDetected(solflare?.readyState)
-                          ? t("connect.detected")
-                          : t("connect.notDetected")
-                      }
-                      testId="connect-option-solflare"
-                      onClick={() => choose(SOLFLARE)}
-                    />
-                    {standardWallets.map((item) => (
-                      <WalletRow
-                        key={item.adapter.name}
-                        name={item.adapter.name}
-                        icon={item.adapter.icon}
-                        hint={t("connect.detected")}
-                        testId={`connect-option-${walletOptionSlug(item.adapter.name)}`}
-                        onClick={() => choose(item.adapter.name)}
-                      />
-                    ))}
+                      const item = standardWallets.find(
+                        (row) => row.adapter.name === name,
+                      );
+                      if (!item) return null;
+                      return (
+                        <WalletRow
+                          key={item.adapter.name}
+                          name={item.adapter.name}
+                          icon={item.adapter.icon}
+                          hint={t("connect.detected")}
+                          testId={`connect-option-${walletOptionSlug(item.adapter.name)}`}
+                          onClick={() => choose(item.adapter.name)}
+                        />
+                      );
+                    })}
                     {privy ? (
                       <WalletRow
                         name={t("connect.privy")}
                         icon={privyAdapter?.adapter.icon || PRIVY_WALLET_ICON}
-                        hint={
-                          privy.ready ? t("connect.privyHint") : t("privy.busy")
-                        }
+                        hint={privy.ready ? undefined : t("privy.busy")}
                         disabled={
                           !privy.ready ||
                           (job.connecting && !isExternalWalletName(job.target))
@@ -1045,7 +1061,7 @@ function MenuItem({ label, onClick }: { label: string; onClick: () => void }) {
       type="button"
       role="menuitem"
       onClick={onClick}
-      className="block w-full rounded px-3 py-2 text-left text-[11px] uppercase tracking-wider text-[#c5cedb] hover:bg-[#1a2330] hover:text-[#e8eef5]"
+      className="flex min-h-11 w-full items-center rounded px-3 py-2 text-left text-[11px] uppercase tracking-wider text-[#c5cedb] hover:bg-[#1a2330] hover:text-[#e8eef5]"
     >
       {label}
     </button>
@@ -1067,7 +1083,7 @@ function WalletRow({
 }: {
   name: string;
   icon?: string;
-  hint: string;
+  hint?: string;
   onClick: () => void;
   disabled?: boolean;
   testId?: string;
@@ -1078,7 +1094,7 @@ function WalletRow({
       onClick={onClick}
       disabled={disabled}
       data-testid={testId}
-      className="flex w-full items-center gap-3 rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2.5 text-left hover:border-[#2dd4bf66] disabled:opacity-40"
+      className="flex min-h-11 w-full items-center gap-3 rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2.5 text-left hover:border-[#2dd4bf66] disabled:opacity-40"
     >
       {icon ? (
         // Adapter icons are data-URLs or package https URLs.
@@ -1089,7 +1105,9 @@ function WalletRow({
       )}
       <span className="min-w-0 flex-1">
         <span className="block text-sm text-[#e8eef5]">{name}</span>
-        <span className="block text-[10px] text-[#8b95a8]">{hint}</span>
+        {hint ? (
+          <span className="block text-[10px] text-[#8b95a8]">{hint}</span>
+        ) : null}
       </span>
       <svg
         viewBox="0 0 20 20"

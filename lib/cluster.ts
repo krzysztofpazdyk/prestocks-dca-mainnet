@@ -42,11 +42,6 @@ export function isMainnetCluster(env: Env = BUILD_ENV): boolean {
   return activeCluster(env) === "mainnet";
 }
 
-/** Nav pill. MAINNET only when the cluster env says so. */
-export function networkBadgeLabel(env: Env = BUILD_ENV): "MAINNET" | "DEVNET" {
-  return isMainnetCluster(env) ? "MAINNET" : "DEVNET";
-}
-
 export function productionLocalRpcError(env: Env = BUILD_ENV): ConfigIssue | null {
   if (env.NODE_ENV === "production" && env.NEXT_PUBLIC_ALLOW_LOCAL_RPC === "1") {
     return "local-rpc-in-production";
