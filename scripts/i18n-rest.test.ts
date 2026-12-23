@@ -228,18 +228,19 @@ test("purchase tone, vault-low, rejection, and a taken run index match Polish, E
   assert.equal(isRunIndexTakenMessage("Indeks RunRecord zajęty"), false);
 });
 
-test("a stored sentence is shown in the language active when it is read", () => {
+test("a stored sentence is shown in English even if Polish was requested", () => {
   const box = installLocalStorage();
   try {
     writeStoredLocale("pl");
-    assert.equal(getLocaleSnapshot(), "pl");
-    assert.equal(String(FAILED_EXPIRED_MSG), translate("pl", "tx.failedExpired"));
-    assert.equal(String(UNRESOLVED_MSG), translate("pl", "tx.unresolved"));
+    assert.equal(getLocaleSnapshot(), "en");
+    assert.equal(String(FAILED_EXPIRED_MSG), translate("en", "tx.failedExpired"));
+    assert.equal(String(UNRESOLVED_MSG), translate("en", "tx.unresolved"));
     assert.equal(
       parseAnchorError(new Error(RUN_INDEX_TAKEN_MSG)),
-      RUN_INDEX_TAKEN_MSG,
+      translate("en", "auto.error.predca.6004"),
     );
-    assert.equal(shown("tx.err.buyInFlight"), BUY_ALREADY_IN_FLIGHT_MSG);
+    assert.equal(shown("tx.err.buyInFlight"), translate("en", "tx.err.buyInFlight"));
+    assert.notEqual(shown("tx.err.buyInFlight"), BUY_ALREADY_IN_FLIGHT_MSG);
 
     writeStoredLocale("en");
     assert.equal(String(FAILED_EXPIRED_MSG), translate("en", "tx.failedExpired"));
@@ -257,7 +258,7 @@ test("a stored sentence is shown in the language active when it is read", () => 
       "Not enough USDC in the vault: 1.00 < 2.00.",
     );
   } finally {
-    writeStoredLocale("pl");
+    writeStoredLocale("en");
     box.restore();
   }
 });

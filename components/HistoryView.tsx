@@ -5,6 +5,7 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import type { PublicKey } from "@solana/web3.js";
 import { usePredca } from "@/lib/hooks/usePredca";
 import { TxNotice } from "@/components/TxNotice";
+import { ConnectWalletButton } from "@/components/ConnectWalletButton";
 import { HistoryRunEntry } from "@/components/HistoryRunEntry";
 import { historyFillKey } from "@/lib/history-entry";
 import { historyView } from "@/lib/history-view";
@@ -76,33 +77,19 @@ export function HistoryView() {
   const origins = useRunOrigins(predca.owner, runIndexKey, predca.historyOrigins);
   const disconnectedCopy = connecting ? t("connect.busy") : t("connect.title");
 
-  let intro: string | null = null;
-  if (mode === "disconnected") {
-    intro = disconnectedCopy;
-  } else if (mode === "loading") {
-    intro = t("history.loading");
-  } else if (mode === "empty") {
-    intro = t("history.noRuns");
-  } else if (mode === "not_ready") {
-    intro = t("history.notReady");
-  } else if (!showRuns) {
-    intro = t("history.fetchError");
-  }
-
   return (
     <div className="space-y-5">
-      {intro != null ? (
-        <p className="text-xs text-[#8b95a8]">{intro}</p>
-      ) : null}
-
       {predca.status === "error" && predca.rpcError ? (
         <TxNotice message={predca.rpcError} tone="error" />
       ) : null}
 
       {mode === "disconnected" && (
-        <p className="rounded border border-dashed border-[#1e2633] px-3 py-6 text-center text-xs text-[#8b95a8]">
-          {disconnectedCopy}
-        </p>
+        <div className="flex flex-col items-center gap-3 rounded border border-dashed border-[#1e2633] px-3 py-6">
+          <ConnectWalletButton />
+          {connecting ? (
+            <p className="text-center text-xs text-[#8b95a8]">{disconnectedCopy}</p>
+          ) : null}
+        </div>
       )}
 
       {mode === "loading" && (
@@ -168,7 +155,7 @@ export function HistoryView() {
         <button
           type="button"
           onClick={() => void predca.showOlderHistory()}
-          className="rounded border border-[#1e2633] px-3 py-2 text-[10px] uppercase tracking-wider text-[#8b95a8] hover:text-[#e8eef5]"
+          className="min-h-11 rounded border border-[#1e2633] px-3 py-2 text-[10px] uppercase tracking-wider text-[#8b95a8] hover:text-[#e8eef5]"
         >
           {t("history.showOlder")}
         </button>

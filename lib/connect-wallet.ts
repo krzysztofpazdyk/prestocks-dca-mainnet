@@ -394,11 +394,13 @@ export function readStoredWalletName(
 }
 
 /**
- * Phantom and Solflare reconnect on reload through wallet-adapter.
+ * Wallet Standard wallets reconnect on reload, including Jupiter Mobile.
  * Privy is not an adapter autoConnect target — its session is restored apart.
  */
 export function adapterAutoConnectFor(storedName: string | null): boolean {
-  return storedName === "Phantom" || storedName === "Solflare";
+  const name = storedName?.trim() ?? "";
+  if (!name || name === "Privy") return false;
+  return true;
 }
 
 /**

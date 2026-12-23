@@ -2790,6 +2790,10 @@ function usePredcaImpl() {
     clearMessages({ keepPending: true });
   }
 
+  const clearOkMsg = useCallback(() => {
+    setOkMsg(null);
+  }, []);
+
   function clearMessages(opts?: { keepPending?: boolean }) {
     reportError(null);
     setOkMsg(null);
@@ -3304,6 +3308,7 @@ function usePredcaImpl() {
     lastTxError: () => lastErrorRef.current ?? error,
     okMsg,
     clearToasts,
+    clearOkMsg,
     clearMessages,
     config,
     vaultUsdc,

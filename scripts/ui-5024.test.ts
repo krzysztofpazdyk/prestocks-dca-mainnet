@@ -85,7 +85,7 @@ test("APP_VERSION stays 6.0.6", () => {
   assert.equal(APP_VERSION, "6.0.6");
 });
 
-test("the fee hint is shown in settings and on deposit only when the fee is on", () => {
+test("the fee hint stays in the dictionaries and is not rendered", () => {
   assert.equal(purchaseFeeEnabled({ feeEnabled: true }), true);
   assert.equal(purchaseFeeEnabled({ feeEnabled: false }), false);
   assert.equal(purchaseFeeEnabled({}), false);
@@ -101,10 +101,11 @@ test("the fee hint is shown in settings and on deposit only when the fee is on",
   assert.equal(translate("pl", "deposit.feeHint"), PL_HINT);
   assert.equal(translate("en", "deposit.feeHint"), EN_HINT);
 
-  assert.match(settingsSrc, /purchaseFeeEnabled\(autoBuy\)\s*\?/);
-  assert.match(settingsSrc, /t\("settings\.serviceFee"\)/);
-  assert.match(overviewSrc, /purchaseFeeEnabled\(autoBuy\)\s*\?/);
-  assert.match(overviewSrc, /t\("deposit\.feeHint"\)/);
+  assert.doesNotMatch(settingsSrc, /purchaseFeeEnabled\(autoBuy\)\s*\?/);
+  assert.doesNotMatch(settingsSrc, /t\("settings\.serviceFee"\)/);
+  assert.doesNotMatch(overviewSrc, /purchaseFeeEnabled\(autoBuy\)\s*\?/);
+  assert.doesNotMatch(overviewSrc, /t\("deposit\.feeHint"\)/);
+  assert.doesNotMatch(settingsSrc, /<BetaBanner/);
 });
 
 test("history shows each run's actual fee and skips zero or a missing fee", () => {

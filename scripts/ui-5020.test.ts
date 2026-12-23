@@ -40,7 +40,7 @@ test("predca title is the DCA account label and neighbouring labels stay", () =>
   assert.equal(translate("en", "predca.vault"), "Vault");
   assert.equal(translate("pl", "settings.saveOnChain"), "Zapisz budżet on-chain");
   assert.equal(translate("en", "settings.saveOnChain"), "Save budget on-chain");
-  assert.match(overviewSrc, /`chain \$\{formatUsd\(predca\.weeklyBudgetUsd\)\}`/);
+  assert.match(overviewSrc, /t\("predca\.budgetOnChain"/);
 });
 
 test("Overview has no Trading desk kicker and no leading empty row", () => {
@@ -75,7 +75,8 @@ test("history count header is gone and other states stay plain", () => {
   assert.equal(translate("en", "history.entries.many", { count: 4 }), "history.entries.many");
   assert.doesNotMatch(historySrc, /historyEntriesLine/);
   assert.doesNotMatch(historySrc, /<h1/);
-  assert.match(historySrc, /<p className="text-xs text-\[#8b95a8\]">\{intro\}<\/p>/);
+  assert.doesNotMatch(historySrc, /\{intro\}/);
+  assert.match(historySrc, /ConnectWalletButton/);
 });
 
 test("Top-3 sizes to its content for an empty list and for three rows", () => {

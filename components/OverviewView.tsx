@@ -113,7 +113,11 @@ import {
   runRankingNow,
   subscribeRankSession,
 } from "@/lib/ranking";
-import { purchaseFeeEnabled } from "@/lib/fee-display";
+import {
+  clampDecimalAmount,
+  parseDecimalAmount,
+  normalizeDecimalInput,
+} from "@/lib/amount-input";
 import { useAutoWeeklyBuy } from "@/lib/hooks/useAutoWeeklyBuy";
 import { useI18n } from "@/lib/i18n";
 import { APP_VERSION } from "@/lib/app-version";
@@ -192,10 +196,11 @@ export function OverviewView() {
   const autoBuy = useAutoWeeklyBuy();
   const { beta } = useBeta();
   const { locale, t } = useI18n();
-  const [depositAmt, setDepositAmt] = useState(500);
+  const [depositAmt, setDepositAmt] = useState("");
   const [depositSending, setDepositSending] = useState(false);
   const [depositNote, setDepositNote] = useState<string | null>(null);
-  const [withdrawAmt, setWithdrawAmt] = useState(10);
+  const [withdrawAmt, setWithdrawAmt] = useState("");
+  const [withdrawSending, setWithdrawSending] = useState<"partial" | "all" | null>(null);
   const [closeWithdrawOpen, setCloseWithdrawOpen] = useState(false);
   const [closeRefund, setCloseRefund] = useState<number | null>(null);
   const [closeBusy, setCloseBusy] = useState(false);
@@ -399,11 +404,14 @@ export function OverviewView() {
     : null;
   const draftOwned =
     manualDraft != null && manualDraft.owner === ownerBase58 ? manualDraft.text : null;
-  const draftParsed = draftOwned != null ? parseManualTotalUsd(draftOwned) : undefined;
-  const manualBuyUsd =
-    draftOwned == null ? (manualStored ?? purchaseAmount) : (draftParsed ?? 0);
+  const manualFallback = manualStored ?? purchaseAmount;
   const manualText =
-    draftOwned ?? formatWeeklyDraft(Number.isFinite(manualBuyUsd) ? manualBuyUsd : 0);
+    draftOwned ??
+    formatWeeklyDraft(Number.isFinite(manualFallback) ? manualFallback : 0);
+  // Empty or unfinished text must not fall back to a stored amount.
+  const manualParsed = parseManualTotalUsd(manualText);
+  const manualInputInvalid = manualParsed == null;
+  const manualBuyUsd = manualParsed ?? 0;
   const budgetDirty = budgetsDiffer(lsWeekly, predca.weeklyBudgetUsd);
   const onChainReady = predca.status === "ready";
   const onChainVaultUsdc =
@@ -523,14 +531,16 @@ export function OverviewView() {
   async function submitDeposit(acknowledged = false) {
     if (depositPresentation !== "enabled") return;
     if (predca.pendingSignatureNow()) return;
+    const parsed = parseDecimalAmount(depositAmt);
+    if (parsed == null) return;
+    const amt = clampDecimalAmount(parsed, ownerUsdcCap);
+    setDepositAmt(String(amt));
     if (!tryEnterDupCheck(dupCheckRef)) return;
     setDupChecking(true);
     setDepositSending(true);
     setDepositNote(t("deposit.sending"));
     let sent = false;
     try {
-      const amt =
-        ownerUsdcCap != null ? Math.min(depositAmt, ownerUsdcCap) : depositAmt;
       if (!(await allowDuplicate("deposit", amt, acknowledged))) {
         setDepositNote(null);
         return;
@@ -563,16 +573,20 @@ export function OverviewView() {
     }
     if (withdrawPresentation !== "enabled") return;
     if (predca.pendingSignatureNow()) return;
+    const parsed = parseDecimalAmount(withdrawAmt);
+    if (parsed == null) return;
+    const amt = clampDecimalAmount(parsed, vaultUsdcCap);
+    setWithdrawAmt(String(amt));
     if (!tryEnterDupCheck(dupCheckRef)) return;
     setDupChecking(true);
+    setWithdrawSending("partial");
     try {
-      const amt =
-        vaultUsdcCap != null ? Math.min(withdrawAmt, vaultUsdcCap) : withdrawAmt;
       withdrawDupKindRef.current = "partial";
       setWithdrawDupKind("partial");
       if (!(await allowDuplicate("withdraw", amt, acknowledged))) return;
       await predca.withdrawUsdc(amt);
     } finally {
+      setWithdrawSending(null);
       leaveDupCheck(dupCheckRef);
       setDupChecking(false);
     }
@@ -583,6 +597,7 @@ export function OverviewView() {
     if (predca.pendingSignatureNow()) return;
     if (!tryEnterDupCheck(dupCheckRef)) return;
     setDupChecking(true);
+    setWithdrawSending("all");
     try {
       const amt = vaultUsdcCap != null ? vaultUsdcCap : 0;
       withdrawDupKindRef.current = "all";
@@ -590,6 +605,7 @@ export function OverviewView() {
       if (!(await allowDuplicate("withdraw", amt, acknowledged))) return;
       await predca.withdrawAll();
     } finally {
+      setWithdrawSending(null);
       leaveDupCheck(dupCheckRef);
       setDupChecking(false);
     }
@@ -642,7 +658,8 @@ export function OverviewView() {
 
   async function handlePurchase(acknowledged = false) {
     if (!connected) return;
-    const totalUsd = manualBuyUsd;
+    const totalUsd = parseManualTotalUsd(manualText);
+    if (totalUsd == null) return;
     if (manualLegRaw(totalUsd) <= BigInt(0)) {
       setPurchaseTone("fail");
       showPurchase({ key: "beta.manualZero" });
@@ -750,14 +767,14 @@ export function OverviewView() {
     onChainVaultUsdc != null && Number.isFinite(onChainVaultUsdc)
       ? onChainVaultUsdc
       : null;
-  const depositOverCap =
-    ownerUsdcCap != null &&
-    Number.isFinite(depositAmt) &&
-    depositAmt > ownerUsdcCap;
-  const withdrawOverCap =
-    vaultUsdcCap != null &&
-    Number.isFinite(withdrawAmt) &&
-    withdrawAmt > vaultUsdcCap;
+  const depositSubmitAmt = (() => {
+    const parsed = parseDecimalAmount(depositAmt);
+    return parsed == null ? null : clampDecimalAmount(parsed, ownerUsdcCap);
+  })();
+  const withdrawSubmitAmt = (() => {
+    const parsed = parseDecimalAmount(withdrawAmt);
+    return parsed == null ? null : clampDecimalAmount(parsed, vaultUsdcCap);
+  })();
   const depositDisabled =
     predca.accountUpdating ||
     sigUnresolved ||
@@ -765,9 +782,7 @@ export function OverviewView() {
     dupChecking ||
     predca.rechecking ||
     !canDeposit ||
-    !Number.isFinite(depositAmt) ||
-    depositAmt <= 0 ||
-    depositOverCap;
+    depositSubmitAmt == null;
   const withdrawPresentation = withdrawUi(predca.status, predca.config != null);
   const withdrawDisabled =
     predca.accountUpdating ||
@@ -775,9 +790,7 @@ export function OverviewView() {
     predca.txPending ||
     dupChecking ||
     predca.rechecking ||
-    !Number.isFinite(withdrawAmt) ||
-    withdrawAmt <= 0 ||
-    withdrawOverCap ||
+    withdrawSubmitAmt == null ||
     withdrawPresentation === "disabled";
   const showWithdraw = withdrawPresentation !== "hidden";
   const closeUi = closeAccountUi({
@@ -858,7 +871,7 @@ export function OverviewView() {
   const restoredClock = restored
     ? fmtPriceClock(restored.savedAt, priceNow, locale)
     : "";
-  const manualZero = manualLegRaw(manualBuyUsd) <= BigInt(0);
+  const manualZero = manualInputInvalid || manualLegRaw(manualBuyUsd) <= BigInt(0);
   const vaultTooLow =
     availableVaultUsdc == null ||
     !Number.isFinite(availableVaultUsdc) ||
@@ -1076,7 +1089,9 @@ export function OverviewView() {
             }
             unit={
               budgetDirty && predca.weeklyBudgetUsd != null
-                ? `chain ${formatUsd(predca.weeklyBudgetUsd)}`
+                ? t("predca.budgetOnChain", {
+                    amount: formatUsd(predca.weeklyBudgetUsd),
+                  })
                 : ""
             }
           />
@@ -1111,27 +1126,22 @@ export function OverviewView() {
               </p>
               <div className="mt-2 flex items-end gap-2">
                 <input
-                  type="number"
-                  min={0.000001}
-                  step={1}
-                  max={ownerUsdcCap ?? undefined}
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0"
                   value={depositAmt}
                   onChange={(e) => {
                     if (dupWarn?.kind === "deposit") setDupWarn(null);
                     if (dupInfo?.kind === "deposit") setDupInfo(null);
-                    const n = Number(e.target.value);
-                    if (!Number.isFinite(n)) {
-                      setDepositAmt(n);
-                      return;
-                    }
-                    if (ownerUsdcCap != null && n > ownerUsdcCap) {
-                      setDepositAmt(ownerUsdcCap);
-                      return;
-                    }
-                    setDepositAmt(n);
+                    setDepositAmt(normalizeDecimalInput(e.target.value));
+                  }}
+                  onBlur={() => {
+                    const parsed = parseDecimalAmount(depositAmt);
+                    if (parsed == null) return;
+                    setDepositAmt(String(clampDecimalAmount(parsed, ownerUsdcCap)));
                   }}
                   disabled={predca.txPending || sigUnresolved || !canDeposit}
-                  className="mono-num min-w-0 flex-1 rounded border border-[#1e2633] bg-[#0c0e12] px-2 py-1.5 text-sm text-[#2dd4bf] outline-none focus:border-[#2dd4bf66] disabled:opacity-40"
+                  className="mono-num min-h-11 min-w-0 flex-1 rounded border border-[#1e2633] bg-[#0c0e12] px-2 py-2 text-base text-[#2dd4bf] outline-none focus:border-[#2dd4bf66] disabled:opacity-40"
                 />
                 <button
                   type="button"
@@ -1139,23 +1149,18 @@ export function OverviewView() {
                   onClick={() => {
                     void submitDeposit(false);
                   }}
-                  className="rounded border border-[#2dd4bf44] bg-[#0c0e12] px-3 py-1.5 text-[10px] uppercase tracking-wider text-[#2dd4bf] hover:bg-[#2dd4bf11] disabled:opacity-40"
+                  className="min-h-11 rounded border border-[#2dd4bf44] bg-[#0c0e12] px-3 py-2 text-[10px] uppercase tracking-wider text-[#2dd4bf] hover:bg-[#2dd4bf11] disabled:opacity-40"
                 >
                   {depositSending ? t("deposit.sending") : t("predca.deposit")}
                 </button>
               </div>
-              {purchaseFeeEnabled(autoBuy) ? (
-                <p className="mt-2 text-[10px] leading-relaxed text-[#8b95a8]">
-                  {t("deposit.feeHint")}
-                </p>
-              ) : null}
               {depositPresentation === "disabled" ? (
                 <p className="mt-2 text-[10px] text-[#8b95a8]">
                   {t("predca.rpcActionHint")}
                 </p>
               ) : null}
-              {dupNotice("deposit", ownerUsdcCap != null ? Math.min(depositAmt, ownerUsdcCap) : depositAmt)}
-              {dupInfoNotice("deposit", ownerUsdcCap != null ? Math.min(depositAmt, ownerUsdcCap) : depositAmt)}
+              {dupNotice("deposit", depositSubmitAmt ?? 0)}
+              {dupInfoNotice("deposit", depositSubmitAmt ?? 0)}
               {depositNote ? (
                 <p className="mt-2 text-[10px] text-[#fbbf24]">{depositNote}</p>
               ) : null}
@@ -1175,43 +1180,40 @@ export function OverviewView() {
               </p>
               <div className="mt-2 flex items-end gap-2">
                 <input
-                  type="number"
-                  min={0.000001}
-                  step={1}
-                  max={vaultUsdcCap ?? undefined}
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0"
                   value={withdrawAmt}
                   onChange={(e) => {
                     if (dupWarn?.kind === "withdraw") setDupWarn(null);
                     if (dupInfo?.kind === "withdraw") setDupInfo(null);
-                    const n = Number(e.target.value);
-                    if (!Number.isFinite(n)) {
-                      setWithdrawAmt(n);
-                      return;
-                    }
-                    if (vaultUsdcCap != null && n > vaultUsdcCap) {
-                      setWithdrawAmt(vaultUsdcCap);
-                      return;
-                    }
-                    setWithdrawAmt(n);
+                    setWithdrawAmt(normalizeDecimalInput(e.target.value));
+                  }}
+                  onBlur={() => {
+                    const parsed = parseDecimalAmount(withdrawAmt);
+                    if (parsed == null) return;
+                    setWithdrawAmt(String(clampDecimalAmount(parsed, vaultUsdcCap)));
                   }}
                   disabled={
                     predca.txPending ||
                     sigUnresolved ||
                     withdrawPresentation === "disabled"
                   }
-                  className="mono-num min-w-0 flex-1 rounded border border-[#1e2633] bg-[#0c0e12] px-2 py-1.5 text-sm text-[#a78bfa] outline-none focus:border-[#a78bfa66] disabled:opacity-40"
+                  className="mono-num min-h-11 min-w-0 flex-1 rounded border border-[#1e2633] bg-[#0c0e12] px-2 py-2 text-base text-[#a78bfa] outline-none focus:border-[#a78bfa66] disabled:opacity-40"
                 />
                 <button
                   type="button"
-                  disabled={withdrawDisabled}
+                  disabled={withdrawDisabled || withdrawSending != null}
                   onClick={() => {
                     withdrawDupKindRef.current = "partial";
                     setWithdrawDupKind("partial");
                     void submitWithdraw(false);
                   }}
-                  className="rounded border border-[#a78bfa44] bg-[#0c0e12] px-3 py-1.5 text-[10px] uppercase tracking-wider text-[#a78bfa] hover:bg-[#a78bfa11] disabled:opacity-40"
+                  className="min-h-11 rounded border border-[#a78bfa44] bg-[#0c0e12] px-3 py-2 text-[10px] uppercase tracking-wider text-[#a78bfa] hover:bg-[#a78bfa11] disabled:opacity-40"
                 >
-                  {t("predca.withdraw")}
+                  {withdrawSending === "partial"
+                    ? t("withdraw.sending")
+                    : t("predca.withdraw")}
                 </button>
               </div>
               {withdrawPresentation === "disabled" ? (
@@ -1223,31 +1225,29 @@ export function OverviewView() {
                 "withdraw",
                 withdrawDupKind === "all"
                   ? (vaultUsdcCap ?? 0)
-                  : vaultUsdcCap != null
-                    ? Math.min(withdrawAmt, vaultUsdcCap)
-                    : withdrawAmt,
+                  : (withdrawSubmitAmt ?? 0),
               )}
               {dupInfoNotice(
                 "withdraw",
                 withdrawDupKind === "all"
                   ? (vaultUsdcCap ?? 0)
-                  : vaultUsdcCap != null
-                    ? Math.min(withdrawAmt, vaultUsdcCap)
-                    : withdrawAmt,
+                  : (withdrawSubmitAmt ?? 0),
               )}
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={withdrawAllDisabled}
+                  disabled={withdrawAllDisabled || withdrawSending != null}
                   title={
                     vaultIsEmpty ? t("predca.withdrawEmptyHint") : undefined
                   }
                   onClick={() => {
                     void submitWithdrawAll(false);
                   }}
-                  className="rounded border border-[#a78bfa66] bg-[#a78bfa14] px-3 py-1.5 text-[10px] uppercase tracking-wider text-[#c4b5fd] hover:bg-[#a78bfa22] disabled:opacity-40"
+                  className="min-h-11 rounded border border-[#a78bfa66] bg-[#a78bfa14] px-3 py-2 text-[10px] uppercase tracking-wider text-[#c4b5fd] hover:bg-[#a78bfa22] disabled:opacity-40"
                 >
-                  {t("predca.withdrawAll")}
+                  {withdrawSending === "all"
+                    ? t("withdraw.sending")
+                    : t("predca.withdrawAll")}
                 </button>
                 {closeUi.visible ? (
                   <button
@@ -1326,20 +1326,6 @@ export function OverviewView() {
             {predca.ownerUsdc != null && predca.ownerUsdc <= 0 && (
               <p className="text-[10px] text-[#fbbf24]">
                 {t("predca.hintZeroUsdc", { mint: predca.mintHint })}
-              </p>
-            )}
-            {depositOverCap && ownerUsdcCap != null && (
-              <p className="text-[10px] text-[#fbbf24]">
-                {t("overview.maxDepositHint", {
-                  amount: formatUsd(ownerUsdcCap),
-                })}
-              </p>
-            )}
-            {withdrawOverCap && vaultUsdcCap != null && (
-              <p className="text-[10px] text-[#fbbf24]">
-                {t("overview.maxWithdrawHint", {
-                  amount: formatUsd(vaultUsdcCap),
-                })}
               </p>
             )}
           </div>
@@ -1594,7 +1580,7 @@ export function OverviewView() {
                   type="button"
                   onClick={() => void handleGenerateRecommendations()}
                   disabled={rankBusy}
-                  className="rounded border border-[#a78bfa44] bg-[#0c0e12] px-2.5 py-1 text-[10px] uppercase tracking-wider text-[#a78bfa] hover:bg-[#a78bfa11] disabled:opacity-40"
+                  className="min-h-11 rounded border border-[#a78bfa44] bg-[#0c0e12] px-3 py-2 text-[10px] uppercase tracking-wider text-[#a78bfa] hover:bg-[#a78bfa11] disabled:opacity-40"
                 >
                   {rankBusy ? t("btn.generating") : t("btn.generate")}
                 </button>
@@ -1603,6 +1589,7 @@ export function OverviewView() {
                   onClick={() => void handlePurchase(false)}
                   disabled={
                     purchaseDisabled ||
+                    manualInputInvalid ||
                     predca.accountUpdating ||
                     predca.txPending ||
                     buyInFlight ||
@@ -1610,7 +1597,7 @@ export function OverviewView() {
                     dupChecking ||
                     predca.rechecking
                   }
-                  className="rounded border border-[#2dd4bf66] bg-[#0c0e12] px-2.5 py-1 text-[10px] uppercase tracking-wider text-[#2dd4bf] hover:bg-[#2dd4bf11] disabled:opacity-40"
+                  className="min-h-11 rounded border border-[#2dd4bf66] bg-[#0c0e12] px-3 py-2 text-[10px] uppercase tracking-wider text-[#2dd4bf] hover:bg-[#2dd4bf11] disabled:opacity-40"
                 >
                   {buyInFlight
                     ? t("btn.buying")
@@ -1684,28 +1671,30 @@ export function OverviewView() {
                 inputMode="decimal"
                 value={manualText}
                 onChange={(e) => {
-                  const next = e.target.value;
+                  const next = normalizeDecimalInput(e.target.value);
                   setManualDraft({ owner: ownerBase58, text: next });
                   const parsed = parseManualTotalUsd(next);
                   if (parsed != null && ownerBase58) writeManualBuyUsd(parsed, ownerBase58);
                   if (dupWarn?.kind === "buy") setDupWarn(null);
                 }}
-                className="mono-num w-full rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-sm text-[#2dd4bf] outline-none focus:border-[#2dd4bf66]"
+                className="mono-num min-h-11 w-full rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-base text-[#2dd4bf] outline-none focus:border-[#2dd4bf66]"
               />
-              <p className="text-[10px] text-[#8b95a8]">
-                {t("beta.manualSplit", {
-                  total: formatGrouped(manualBuyUsd, { min: 2, max: 2 }),
-                  each: formatGrouped(manualLegUsd(manualBuyUsd), { max: 6 }),
-                })}
-              </p>
+              {manualParsed != null ? (
+                <p className="text-[10px] text-[#8b95a8]">
+                  {t("beta.manualSplit", {
+                    total: formatGrouped(manualParsed, { min: 2, max: 2 }),
+                    each: formatGrouped(manualLegUsd(manualParsed), { max: 6 }),
+                  })}
+                </p>
+              ) : null}
             </label>
             {purchaseDisabledReason && !purchaseText && (
               <p className="mt-3 rounded border border-[#fbbf2433] bg-[#fbbf2411] px-3 py-2 text-xs text-[#fbbf24]">
                 {purchaseDisabledReason}
               </p>
             )}
-            {dupNotice("buy", manualBuyUsd)}
-            {dupInfoNotice("buy", manualBuyUsd)}
+            {dupNotice("buy", manualParsed ?? 0)}
+            {dupInfoNotice("buy", manualParsed ?? 0)}
             <PrivySignWaitNotice className="mt-3" />
             {purchaseText && (
               <p
@@ -1801,9 +1790,6 @@ function PricesPanel({
         <h2 className="text-[11px] uppercase tracking-[0.15em] text-[#a78bfa]">
           {t("prices.panelTitle")}
         </h2>
-        {isMainnetCluster() ? (
-          <p className="mt-2 text-xs leading-relaxed text-[#e8eef5]">{t("mainnet.feeDisclosure")}</p>
-        ) : null}
         <button
           type="button"
           onClick={onRefresh}

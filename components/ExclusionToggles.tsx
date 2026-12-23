@@ -26,40 +26,50 @@ export function ExclusionToggles() {
 
   if (!isMainnetCluster() || registry.tokens.length === 0) return null;
 
+  async function save() {
+    if (!publicKey || predca.txPending) return;
+    try {
+      const signature = await predca.sendOwnerIxs(
+        [
+          setExclusionsInstruction(programId(), publicKey, userConfigPda(publicKey)[0], bitmap),
+        ],
+        "exclusions",
+      );
+      if (!signature) return;
+      setDraft(null);
+      void predca.refresh();
+    } catch {
+      // A rejected signature leaves the draft so the same boxes can be sent again.
+    }
+  }
+
   return (
     <div className="space-y-2 border-t border-[#1e2633] pt-3">
       {registry.tokens.map((token) => {
         const on = excludeBit(bitmap, token.index);
+        const labelId = `exclude-token-${token.index}`;
         return (
-          <label key={token.mint} className="flex items-center justify-between gap-3 text-xs text-[#c5cedb]">
-            <span>
+          <div key={token.mint} className="flex min-h-11 items-center justify-between gap-3 text-xs text-[#c5cedb]">
+            <span id={labelId}>
               {token.name}
               {token.active ? "" : ` · ${t("settings.deposits.retired")}`}
             </span>
             <input
               type="checkbox"
+              aria-labelledby={labelId}
               checked={on}
               onChange={() => setDraft(bitmapWithBit(bitmap, token.index, !on))}
             />
-          </label>
+          </div>
         );
       })}
       <button
         type="button"
         disabled={!dirty || !publicKey || predca.txPending}
         onClick={() => {
-          if (!publicKey) return;
-          void predca.sendOwnerIxs(
-            [
-              setExclusionsInstruction(programId(), publicKey, userConfigPda(publicKey)[0], bitmap),
-            ],
-            "exclusions",
-          ).then(() => {
-            setDraft(null);
-            void predca.refresh();
-          });
+          void save();
         }}
-        className="w-full rounded border border-[#2dd4bf44] px-3 py-1.5 text-[10px] uppercase tracking-wider text-[#2dd4bf] disabled:opacity-40"
+        className="min-h-11 w-full rounded border border-[#2dd4bf44] px-3 py-1.5 text-[10px] uppercase tracking-wider text-[#2dd4bf] disabled:opacity-40"
       >
         {t("settings.exclusionsSave")}
       </button>

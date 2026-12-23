@@ -1,7 +1,8 @@
 export type Locale = "pl" | "en";
 
 export const LOCALE_STORAGE_KEY = "noir3.predca_locale";
-export const DEFAULT_LOCALE: Locale = "pl";
+/** The app is English-only. A stored "pl" cannot switch the UI. */
+export const DEFAULT_LOCALE: Locale = "en";
 
 const listeners = new Set<() => void>();
 
@@ -19,16 +20,8 @@ function browserLocalStorage(): Storage | null {
   return null;
 }
 
-/** Stored locale, or the default when the key is missing or not pl/en. */
+/** Always English. Stored pl/en is ignored so a reload cannot restore Polish. */
 export function readStoredLocale(): Locale {
-  try {
-    const storage = browserLocalStorage();
-    if (!storage) return DEFAULT_LOCALE;
-    const v = storage.getItem(LOCALE_STORAGE_KEY);
-    if (v === "pl" || v === "en") return v;
-  } catch {
-    /* ignore */
-  }
   return DEFAULT_LOCALE;
 }
 
@@ -65,11 +58,12 @@ export function subscribeLocale(listener: () => void): () => void {
   };
 }
 
-/** Write the same key the provider has always used, then notify subscribers. */
+/** Persist English only, then notify subscribers. Other locales are ignored. */
 export function writeStoredLocale(next: Locale): void {
+  void next;
   try {
     const storage = browserLocalStorage();
-    storage?.setItem(LOCALE_STORAGE_KEY, next);
+    storage?.setItem(LOCALE_STORAGE_KEY, DEFAULT_LOCALE);
   } catch {
     /* ignore */
   }

@@ -20,12 +20,11 @@ import {
 import { DEFAULT_SETTINGS } from "@/lib/mock-data";
 import { usePredca } from "@/lib/hooks/usePredca";
 import { TxNotice } from "@/components/TxNotice";
-import { explorerTxUrl, formatUsd } from "@/lib/predca";
+import { explorerTxUrl } from "@/lib/predca";
 import { formatGrouped } from "@/lib/number-format";
 import { UNRESOLVED_MSG } from "@/lib/pending-tx";
 import { presentAutoBuyError } from "@/lib/auto-buy-error";
 import { autoToggleBlocked } from "@/lib/auto-weekly-buy";
-import { purchaseFeeEnabled } from "@/lib/fee-display";
 import { useI18n } from "@/lib/i18n";
 import {
   readExclusionsRaw,
@@ -71,7 +70,6 @@ import {
 } from "@/lib/weekly-budget";
 import { useAutoWeeklyBuy } from "@/lib/hooks/useAutoWeeklyBuy";
 import { useBeta } from "@/lib/hooks/useBeta";
-import { BetaBanner } from "@/components/BetaBanner";
 import { DepositsSection } from "@/components/DepositsSection";
 import { ExclusionToggles } from "@/components/ExclusionToggles";
 import { MintAdminPanel } from "@/components/MintAdminPanel";
@@ -142,6 +140,7 @@ export function SettingsView() {
   const [showTypesafe, setShowTypesafe] = useState(false);
   const [showXai, setShowXai] = useState(false);
   const [byokSaved, setByokSaved] = useState(false);
+  const [byokError, setByokError] = useState<string | null>(null);
   const [hydratedOwner, setHydratedOwner] = useState<string | null>(null);
   const [autoConfirmOpen, setAutoConfirmOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
@@ -520,20 +519,19 @@ export function SettingsView() {
   }
 
   function saveByok() {
+    const nextTypesafe = typesafeKey.trim();
+    const nextXai = xaiKey.trim();
     try {
-      const nextTypesafe = typesafeKey.trim();
       localStorage.setItem(LS_TYPESAFE, nextTypesafe);
-      setTypesafeFilled(nextTypesafe.length > 0);
-      localStorage.setItem(LS_XAI, xaiKey.trim());
-      writeExclusionsRaw(exclusions);
-      writeDeadlineInvalid(deadlineInvalid);
-      writeIpoPremiumMatters(ipoPremium);
-      writeBuyDespiteIpo(buyDespiteIpo);
-      // Prefs require a wallet signature — do not pretend an unsigned push saves.
-      setByokSaved(true);
+      localStorage.setItem(LS_XAI, nextXai);
     } catch {
       setByokSaved(false);
+      setByokError(t("settings.byokSaveFailed"));
+      return;
     }
+    setTypesafeFilled(nextTypesafe.length > 0);
+    setByokSaved(true);
+    setByokError(null);
   }
 
   const canSign = !!publicKey && !!signMessage;
@@ -548,9 +546,6 @@ export function SettingsView() {
       ? presentAutoBuyError(autoBuy.message, t)
       : null;
 
-  const latestFee = autoBuy.fees.at(-1)?.feeUsd;
-  const bannerFee =
-    typeof latestFee === "number" && latestFee > 0 ? latestFee : null;
   const enableAsk = gateEnableAuto(weekly, beta).action === "ask";
 
   return (
@@ -558,7 +553,6 @@ export function SettingsView() {
       {predca.sessionCheckMsg ? (
         <TxNotice message={predca.sessionCheckMsg} tone="pending" />
       ) : null}
-      <BetaBanner feeUsd={bannerFee} />
       {predca.visibleUnresolvedTxs.slice(0, 2).map((rec) => (
         <TxNotice
           key={rec.signature}
@@ -577,26 +571,28 @@ export function SettingsView() {
         <p className="text-[10px] text-[#fbbf24]">+{predca.visibleUnresolvedTxs.length - 2}</p>
       ) : null}
 
-      <label className="block space-y-2 rounded-lg border border-[#1e2633] bg-[#141820] p-5">
+      <div className="block space-y-2 rounded-lg border border-[#1e2633] bg-[#141820] p-5">
         <span className="text-[11px] uppercase tracking-[0.15em] text-[#2dd4bf]">
           {t("settings.exclusions")}
         </span>
-        <input
-          type="text"
-          value={exclusions}
-          disabled={!prefsReady}
-          title={!prefsReady ? t("settings.prefsLoading") : undefined}
-          onChange={(e) => setExclusions(e.target.value)}
-          onBlur={() => {
-            const shown = userExclusions(exclusions).join(", ");
-            setExclusions(shown);
-            writeExclusionsRaw(shown);
-          }}
-          placeholder="OpenAI, Kalshi"
-          className="w-full rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-sm outline-none focus:border-[#a78bfa66] disabled:opacity-40"
-        />
+        {isMainnetCluster() ? null : (
+          <input
+            type="text"
+            value={exclusions}
+            disabled={!prefsReady}
+            title={!prefsReady ? t("settings.prefsLoading") : undefined}
+            onChange={(e) => setExclusions(e.target.value)}
+            onBlur={() => {
+              const shown = userExclusions(exclusions).join(", ");
+              setExclusions(shown);
+              writeExclusionsRaw(shown);
+            }}
+            placeholder="OpenAI, Kalshi"
+            className="min-h-11 w-full rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-base outline-none focus:border-[#a78bfa66] disabled:opacity-40"
+          />
+        )}
         <ExclusionToggles />
-      </label>
+      </div>
 
       <div className="space-y-3 rounded-lg border border-[#1e2633] bg-[#141820] p-5">
         <span className="text-[11px] uppercase tracking-[0.15em] text-[#2dd4bf]">
@@ -634,6 +630,7 @@ export function SettingsView() {
           <p className="text-[10px] text-[#2dd4bf]">{t("settings.prefsSignOk")}</p>
         ) : null}
         {prefsDirty ? (
+          isMainnetCluster() ? null : (
           <div className="space-y-2 border-t border-[#fbbf2433] pt-3">
             <p className="text-xs leading-relaxed text-[#fbbf24]">
               {t("settings.prefsDirtyHint")}
@@ -646,7 +643,7 @@ export function SettingsView() {
                 title={
                   !canSign ? t("settings.prefsConnectWallet") : undefined
                 }
-                className="w-full rounded border border-[#fbbf2466] bg-[#0c0e12] px-3 py-1.5 text-[10px] uppercase tracking-wider text-[#fbbf24] hover:bg-[#fbbf2411] disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-h-11 w-full rounded border border-[#fbbf2466] bg-[#0c0e12] px-3 py-1.5 text-[10px] uppercase tracking-wider text-[#fbbf24] hover:bg-[#fbbf2411] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {prefsSaving
                   ? t("settings.prefsSignSaving")
@@ -662,6 +659,7 @@ export function SettingsView() {
               <p className="text-[10px] text-[#fca5a5]">{prefsSaveMsg}</p>
             ) : null}
           </div>
+          )
         ) : null}
       </div>
 
@@ -691,7 +689,7 @@ export function SettingsView() {
                   if (ownerBase58) writeWeeklyBudgetUsd(next.usd, ownerBase58);
                   else writeWeeklyDraft(next.usd);
                 }}
-                className="mono-num w-full rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2.5 text-base text-[#2dd4bf] outline-none focus:border-[#2dd4bf66]"
+                className="mono-num min-h-11 w-full rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2.5 text-base text-[#2dd4bf] outline-none focus:border-[#2dd4bf66]"
               />
               {weeklyParsed.ok ? null : (
                 <p className="text-xs text-[#fbbf24]">{t("settings.weeklyInvalid")}</p>
@@ -706,42 +704,16 @@ export function SettingsView() {
                   {t("beta.clamped", { max: betaMaxUsdLabel() })}
                 </p>
               ) : null}
-              <p className="text-xs text-[#8b95a8]">
-                {t("settings.weeklySplit", {
-                  amount: formatGrouped(weekly / 3, { min: 2, max: 2 }),
-                })}
-                {" "}
-                {t("settings.weeklyAtEnable")}
-                {onChainWeekly != null && (
-                  <>
-                    {" "}
-                    {t("settings.onChainBudget")}{" "}
-                    <span className="mono-num text-[#2dd4bf]">
-                      {formatUsd(onChainWeekly)}
-                    </span>
-                  </>
-                )}
-              </p>
             </label>
-            {connected && predca.status === "no_config" ? (
-              <p className="text-xs leading-relaxed text-[#8b95a8]">
-                {t("settings.budgetNeedsDeposit")}
-              </p>
-            ) : null}
             {budgetDirtyOnChain && connected && predca.mint ? (
               <button
                 type="button"
                 disabled={chainBusy || predca.status === "error" || !weeklyParsed.ok || predca.accountUpdating}
                 onClick={() => void saveWeeklyBudgetOnChain()}
-                className="w-full rounded border border-[#fbbf2466] bg-[#0c0e12] py-2 text-[10px] uppercase tracking-wider text-[#fbbf24] hover:bg-[#fbbf2411] disabled:opacity-40"
+                className="min-h-11 w-full rounded border border-[#fbbf2466] bg-[#0c0e12] py-2 text-[10px] uppercase tracking-wider text-[#fbbf24] hover:bg-[#fbbf2411] disabled:opacity-40"
               >
                 {budgetBtnLabel}
               </button>
-            ) : null}
-            {!connected ? (
-              <p className="text-[10px] text-[#8b95a8]">
-                {t("settings.connectForBudget")}
-              </p>
             ) : null}
             <PrivySignWaitNotice />
             {budgetTxNotice(predca.pendingMsg, "pending")}
@@ -775,14 +747,6 @@ export function SettingsView() {
                 }}
               />
               )}
-              <p className="mt-2 text-xs leading-relaxed text-[#8b95a8] text-justify">
-                {t("settings.autoWeeklyHint")}
-              </p>
-              {purchaseFeeEnabled(autoBuy) ? (
-                <p className="mt-2 text-xs leading-relaxed text-[#8b95a8] text-justify">
-                  {t("settings.serviceFee")}
-                </p>
-              ) : null}
               {autoBuy.keeperMode || (autoBuy.nextLabel && autoBuy.enabled) ? (
                 <p className="mt-2 text-[10px]">
                   {autoBuy.keeperMode ? (
@@ -933,9 +897,6 @@ export function SettingsView() {
                 localStorage
               </span>
             </div>
-            <p className="text-xs text-[#8b95a8]">
-              {t(typesafeFilled ? "settings.byokIntro" : "settings.byokIntroEmpty")}
-            </p>
 
             <label className="block space-y-1.5">
               <span className="text-[11px] text-[#c5cedb]">
@@ -953,11 +914,12 @@ export function SettingsView() {
                   onChange={(e) => {
                     setTypesafeKey(e.target.value);
                     setByokSaved(false);
+                    setByokError(null);
                   }}
                   placeholder="pk_…"
                   autoComplete="off"
                   spellCheck={false}
-                  className="mono-num flex-1 rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-sm text-[#e8eef5] outline-none focus:border-[#2dd4bf66]"
+                  className="mono-num min-h-11 flex-1 rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-base text-[#e8eef5] outline-none focus:border-[#2dd4bf66]"
                 />
                 <button
                   type="button"
@@ -984,11 +946,12 @@ export function SettingsView() {
                   onChange={(e) => {
                     setXaiKey(e.target.value);
                     setByokSaved(false);
+                    setByokError(null);
                   }}
                   placeholder="xai-…"
                   autoComplete="off"
                   spellCheck={false}
-                  className="mono-num flex-1 rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-sm text-[#e8eef5] outline-none focus:border-[#a78bfa66]"
+                  className="mono-num min-h-11 flex-1 rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-base text-[#e8eef5] outline-none focus:border-[#a78bfa66]"
                 />
                 <button
                   type="button"
@@ -1003,10 +966,13 @@ export function SettingsView() {
             <button
               type="button"
               onClick={saveByok}
-              className="w-full rounded border border-[#2dd4bf44] bg-[#0c0e12] py-2 text-[10px] uppercase tracking-wider text-[#2dd4bf] hover:bg-[#2dd4bf11]"
+              className="min-h-11 w-full rounded border border-[#2dd4bf44] bg-[#0c0e12] py-2 text-[10px] uppercase tracking-wider text-[#2dd4bf] hover:bg-[#2dd4bf11]"
             >
               {byokSaved ? t("settings.keysSaved") : t("settings.saveKeys")}
             </button>
+            {byokError ? (
+              <p className="text-xs text-[#fca5a5]">{byokError}</p>
+            ) : null}
           </section>
 
           {closeUi.visible ? (

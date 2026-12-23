@@ -63,7 +63,8 @@ test("history keeps its title keys and does not show a record count", () => {
 
   assert.doesNotMatch(historySrc, /historyEntriesLine/);
   assert.doesNotMatch(historySrc, /<h1/);
-  assert.match(historySrc, /<p className="text-xs text-\[#8b95a8\]">\{intro\}<\/p>/);
+  assert.doesNotMatch(historySrc, /\{intro\}/);
+  assert.match(historySrc, /ConnectWalletButton/);
   assert.doesNotMatch(historySrc, /history\.kicker/);
   assert.doesNotMatch(historySrc, /t\("history\.title"\)/);
   assert.doesNotMatch(historySrc, /history\.onChainIntro/);
@@ -202,7 +203,7 @@ test("a hung faucet claim returns the button with the unconfirmed error", async 
   started();
   const err = await caught;
   assert.ok(err instanceof Error);
-  assert.equal(err.message, translate("pl", "faucet.unconfirmed"));
+  assert.equal(err.message, translate("en", "faucet.unconfirmed"));
 
   let cleared = 0;
   const value = await withFaucetButtonCap(Promise.resolve({ ok: true }), 60_000, {

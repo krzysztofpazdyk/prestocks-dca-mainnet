@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { APP_VERSION } from "../lib/app-version";
-import { BUILD_ENV, activeCluster, networkBadgeLabel } from "../lib/cluster";
+import { BUILD_ENV, activeCluster } from "../lib/cluster";
 import { privyAppId, privyRpcEndpoints, privySolanaChain } from "../lib/privy-chain";
 import { programId, usdcMintOrNull } from "../lib/predca";
 import { USDC_MAINNET_MINT } from "../lib/universe";
@@ -59,7 +59,6 @@ test("cluster, predca, and privy default to BUILD_ENV", () => {
   process.env.NEXT_PUBLIC_CLUSTER = flipped;
   try {
     assert.equal(activeCluster(), activeCluster(BUILD_ENV));
-    assert.equal(networkBadgeLabel(), networkBadgeLabel(BUILD_ENV));
     assert.equal(privySolanaChain(), privySolanaChain(BUILD_ENV));
     assert.notEqual(activeCluster(), activeCluster({ NEXT_PUBLIC_CLUSTER: flipped }));
   } finally {
@@ -68,10 +67,8 @@ test("cluster, predca, and privy default to BUILD_ENV", () => {
   }
 });
 
-test("badge, usdc mint, and privy follow a provided env", () => {
+test("usdc mint and privy follow a provided env", () => {
   assert.equal(APP_VERSION, "6.0.6");
-  assert.equal(networkBadgeLabel({}), "DEVNET");
-  assert.equal(networkBadgeLabel(MAINNET), "MAINNET");
   assert.equal(usdcMintOrNull({}) , null);
   assert.equal(usdcMintOrNull(MAINNET)?.toBase58(), USDC_MAINNET_MINT);
   assert.equal(privySolanaChain({}), "solana:devnet");

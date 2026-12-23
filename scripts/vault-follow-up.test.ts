@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { translate } from "../lib/i18n";
 import {
   CONFIRMED_VAULT_BACKGROUND_POLL_MS,
-  CONFIRMED_VAULT_LAG_MSG,
   POST_CONFIRM_VAULT_POLL_MS,
   outcomeAfterVaultCheck,
 } from "../lib/vault-follow-up";
@@ -33,8 +33,8 @@ test("confirmed signature with a flat vault does not ask for another deposit", (
     success: SUCCESS,
   });
   assert.equal(outcome.error, null);
-  assert.equal(outcome.ok, CONFIRMED_VAULT_LAG_MSG);
-  assert.match(outcome.ok, /Odśwież Overview/);
+  assert.equal(outcome.ok, translate("en", "tx.vaultLag"));
+  assert.match(outcome.ok, /Refresh Overview/);
   assert.match(outcome.ok, /explorer/);
   assert.doesNotMatch(outcome.ok, /wpłać|ponownie|deposit/i);
 });

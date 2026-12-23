@@ -321,7 +321,9 @@ test("a manual amount is the owner_buy_leg amount and does not touch the automat
   assert.equal(purchase.includes("readBeta"), false);
   assert.equal(purchase.includes("runOpenTs"), false);
   assert.equal(purchase.includes("3600"), false);
-  assert.match(purchase, /manualBuyUsd/);
+  assert.match(purchase, /parseManualTotalUsd\(manualText\)/);
+  assert.match(purchase, /if \(totalUsd == null\) return/);
+  assert.equal(purchase.includes("manualBuyUsd"), false);
   assert.match(overview, /beta\.manualAmount/);
 
   const submit = sliceFn(

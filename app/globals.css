@@ -22,7 +22,14 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
-  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* 16px stops iOS from zooming the page when a field is focused. */
+input,
+textarea,
+select {
+  font-size: 16px;
 }
 
 .wallet-adapter-button {
@@ -31,6 +38,12 @@ body {
   font-family: var(--font-geist-mono), monospace !important;
   height: 36px !important;
   font-size: 13px !important;
+}
+
+@media (max-width: 390px) {
+  .wallet-adapter-button {
+    height: 44px !important;
+  }
 }
 
 .wallet-adapter-button:not([disabled]):hover {

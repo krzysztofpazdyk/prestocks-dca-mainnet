@@ -133,7 +133,7 @@ const purchaseBlocked = {
 async function expectUnavailable(run: () => Promise<unknown>) {
   await assert.rejects(run(), (err: unknown) => {
     assert.ok(err instanceof Error);
-    assert.equal(err.message, UNAVAILABLE);
+    assert.equal(err.message, translate("en", "rank.err.jevUnavailable"));
     return true;
   });
   assert.equal(purchaseDisabledReasonKey(purchaseBlocked), "purchase.disabled.noRecs");

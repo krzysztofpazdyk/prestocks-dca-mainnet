@@ -17,7 +17,6 @@ import { ataFor } from "../lib/ata";
 import {
   bootCluster,
   mainnetConfigIssue,
-  networkBadgeLabel,
   productionLocalRpcError,
   rpcUrlIssue,
 } from "../lib/cluster";
@@ -152,8 +151,6 @@ test("mainnet config refuses a non-Helius RPC, a missing id, and local RPC in pr
     "local-rpc-in-production",
   );
   assert.equal(mainnetConfigIssue({}), null);
-  assert.equal(networkBadgeLabel({}), "DEVNET");
-  assert.equal(networkBadgeLabel(main), "MAINNET");
   const calls: string[] = [];
   const blocked = bootCluster(
     { NEXT_PUBLIC_CLUSTER: "mainnet" },

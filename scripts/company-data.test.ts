@@ -131,7 +131,7 @@ test("a metrics pipeline or ok:false is not a ranking", () => {
         [],
         { premiumsMatter: true },
       ),
-    /Ranking Jeva jest teraz niedostępny/,
+    /Jev ranking is unavailable right now/,
   );
   assert.throws(
     () =>
@@ -143,7 +143,7 @@ test("a metrics pipeline or ok:false is not a ranking", () => {
         },
         [],
       ),
-    /Ranking Jeva jest teraz niedostępny/,
+    /Jev ranking is unavailable right now/,
   );
   assert.throws(
     () =>
@@ -155,7 +155,7 @@ test("a metrics pipeline or ok:false is not a ranking", () => {
         },
         [],
       ),
-    /Ranking Jeva jest teraz niedostępny/,
+    /Jev ranking is unavailable right now/,
   );
 });
 

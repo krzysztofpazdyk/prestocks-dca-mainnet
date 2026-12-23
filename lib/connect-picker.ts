@@ -70,6 +70,28 @@ export type PickerWallet = {
   readyState: string;
 };
 
+const PHANTOM_NAME = "Phantom";
+const SOLFLARE_NAME = "Solflare";
+
+/**
+ * Installed Wallet Standard wallets (Phantom, Solflare, Jupiter Mobile, …)
+ * come before a Phantom or Solflare row that is not installed.
+ * Privy stays out of this list; the picker renders it last.
+ */
+export function pickerNameOrder(wallets: readonly PickerWallet[]): string[] {
+  const phantom = wallets.find((wallet) => wallet.adapter.name === PHANTOM_NAME);
+  const solflare = wallets.find((wallet) => wallet.adapter.name === SOLFLARE_NAME);
+  const phantomOn = phantom?.readyState === WALLET_STANDARD_INSTALLED;
+  const solflareOn = solflare?.readyState === WALLET_STANDARD_INSTALLED;
+  const names: string[] = [];
+  if (phantomOn) names.push(PHANTOM_NAME);
+  if (solflareOn) names.push(SOLFLARE_NAME);
+  for (const extra of extraInstalledWallets(wallets)) names.push(extra.adapter.name);
+  if (!phantomOn) names.push(PHANTOM_NAME);
+  if (!solflareOn) names.push(SOLFLARE_NAME);
+  return names;
+}
+
 /**
  * Installed Wallet Standard wallets other than Phantom, Solflare, and Privy.
  * The first row wins when the same name is listed twice.
