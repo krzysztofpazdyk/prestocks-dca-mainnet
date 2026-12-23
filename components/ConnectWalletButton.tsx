@@ -25,6 +25,7 @@ import {
   createOnceTask,
   decidePrivyPick,
   failShowsError,
+  isExternalWalletName,
   nextPinnedAddress,
   privyOtpAfterLogout,
   readStoredWalletName,
@@ -38,6 +39,7 @@ import {
   type OnceTask,
 } from "@/lib/connect-wallet";
 import {
+  extraInstalledWallets,
   pickerShouldClose,
   pickerShouldOpenForError,
   settleDepsChanged,
@@ -57,7 +59,7 @@ const SOLFLARE = "Solflare";
 type Job = {
   id: number;
   target: string;
-  /** One logout for this Phantom/Solflare click. Absent when no Privy session. */
+  /** One logout for this external-wallet click. Absent when no Privy session. */
   endPrivy?: OnceTask;
   /** Rozłącz already ran; the same wallet may still look connected. */
   forceFresh?: boolean;
@@ -432,7 +434,7 @@ function useConnectJob() {
     target: job?.target ?? null,
     externalSwitch:
       logoutGuard != null ||
-      (job != null && (job.target === PHANTOM || job.target === SOLFLARE)),
+      (job != null && isExternalWalletName(job.target)),
     isLogoutInFlight: () => logoutPendingRef.current,
     requestConnect,
     cancel,
@@ -440,7 +442,7 @@ function useConnectJob() {
     clearError,
     fail,
     /**
-     * The one logout for this Phantom/Solflare click.
+     * The one logout for this external-wallet click.
      * A second call awaits the same promise instead of logging out again.
      */
     takeArmedLogout: () => {
@@ -460,7 +462,7 @@ function useConnectJob() {
     /** Keep this external wallet across a Privy logout that finishes late. */
     holdThroughLogout: (run: Promise<void>) => {
       const target = pinTargetRef.current;
-      if (target !== PHANTOM && target !== SOLFLARE) return;
+      if (!isExternalWalletName(target)) return;
       const gen = ++guardGen.current;
       setLogoutGuard(target);
       void run.finally(() => {
@@ -515,7 +517,7 @@ type PrivyUi = {
   /** True when a Privy session may still be open. */
   authenticated: boolean;
   /**
-   * Phantom/Solflare, and only when a session may exist. One logout for
+   * An external wallet, and only when a session may exist. One logout for
    * success, rejection, timeout, or cancel.
    */
   armExternalLogout: () => OnceTask;
@@ -818,7 +820,7 @@ function ConnectUi({ job, privy }: { job: ConnectJob; privy: PrivyUi | null }) {
     setPickerOpen(false);
     setMenuOpen(false);
     // Closing the list is not a logout. Cancelling an in-flight
-    // Phantom/Solflare attempt is, and it logs out once.
+    // external-wallet attempt is, and it logs out once.
     if (job.connecting || shownConnected) return;
     job.cancel(true);
   }, [job, shownConnected]);
@@ -864,6 +866,7 @@ function ConnectUi({ job, privy }: { job: ConnectJob; privy: PrivyUi | null }) {
   const privyAdapter = job.wallets.find(
     (item) => item.adapter.name === PRIVY_WALLET_NAME,
   );
+  const standardWallets = extraInstalledWallets(job.wallets);
 
   return (
     <div className="relative">
@@ -980,6 +983,16 @@ function ConnectUi({ job, privy }: { job: ConnectJob; privy: PrivyUi | null }) {
                       testId="connect-option-solflare"
                       onClick={() => choose(SOLFLARE)}
                     />
+                    {standardWallets.map((item) => (
+                      <WalletRow
+                        key={item.adapter.name}
+                        name={item.adapter.name}
+                        icon={item.adapter.icon}
+                        hint={t("connect.detected")}
+                        testId={`connect-option-${walletOptionSlug(item.adapter.name)}`}
+                        onClick={() => choose(item.adapter.name)}
+                      />
+                    ))}
                     {privy ? (
                       <WalletRow
                         name={t("connect.privy")}
@@ -989,9 +1002,7 @@ function ConnectUi({ job, privy }: { job: ConnectJob; privy: PrivyUi | null }) {
                         }
                         disabled={
                           !privy.ready ||
-                          (job.connecting &&
-                            job.target !== PHANTOM &&
-                            job.target !== SOLFLARE)
+                          (job.connecting && !isExternalWalletName(job.target))
                         }
                         testId="connect-option-privy"
                         onClick={() => {
@@ -1039,6 +1050,11 @@ function MenuItem({ label, onClick }: { label: string; onClick: () => void }) {
       {label}
     </button>
   );
+}
+
+function walletOptionSlug(name: string): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return slug || "wallet";
 }
 
 function WalletRow({

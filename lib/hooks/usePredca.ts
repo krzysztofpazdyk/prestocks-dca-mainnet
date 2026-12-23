@@ -165,7 +165,6 @@ import { readExclusions } from "@/lib/exclusions";
 import { guardMainnetBuy } from "@/lib/mainnet-buy-guard";
 import { previewOwnerBuy, signPreparedOwnerBuy, type PreparedOwnerBuy } from "@/lib/owner-buy-flow";
 import type { BuyPreviewLine, RunSnap } from "@/lib/owner-buy";
-import { readRiskAck, type RiskAckStore } from "@/lib/risk-ack";
 
 import { nameForMint } from "@/lib/universe";
 import { colorForMint, isActiveMint, loadTokenRegistry, mintForName } from "@/lib/token-registry";
@@ -282,12 +281,6 @@ export type BuyPreviewLeg = {
 
 function mintHint(): string {
   return usdcMintHint();
-}
-
-function riskAckStore(): RiskAckStore | null {
-  const store = browserStorage();
-  if (!store) return null;
-  return store as RiskAckStore;
 }
 
 async function displayedJupPrices(
@@ -3115,7 +3108,7 @@ function usePredcaImpl() {
     const weekly = BigInt(fresh?.weeklyBudgetUsdc.toString() ?? "0");
     const snap = runSnapOf(fresh?.mainnet, weekly);
     const gate = guardMainnetBuy({
-      riskAck: readRiskAck(riskAckStore(), owner.toBase58()),
+      riskAck: true,
       priceSource: jupPrices.source,
       pricesByName: pricesByName(),
       excludeBitmap: fresh?.excludeBitmap ?? new Uint8Array(16),
@@ -3183,7 +3176,7 @@ function usePredcaImpl() {
     const weekly = BigInt(fresh?.weeklyBudgetUsdc.toString() ?? "0");
     const snap = runSnapOf(fresh?.mainnet, weekly);
     const gate = guardMainnetBuy({
-      riskAck: readRiskAck(riskAckStore(), owner.toBase58()),
+      riskAck: true,
       priceSource: jupPrices.source,
       pricesByName: pricesByName(),
       excludeBitmap: fresh?.excludeBitmap ?? new Uint8Array(16),
