@@ -11,7 +11,7 @@ const HEADERS = `/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; child-src https://auth.privy.io; frame-src https://auth.privy.io https://challenges.cloudflare.com; connect-src 'self' https://auth.privy.io https://*.rpc.privy.systems https://*.helius-rpc.com wss://*.helius-rpc.com https://predca-api.onrender.com https://api.predca.app https://api.jup.ag; worker-src 'self' blob:; manifest-src 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https://prestocks.com; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; child-src https://auth.privy.io; frame-src https://auth.privy.io https://challenges.cloudflare.com; connect-src 'self' https://auth.privy.io https://*.rpc.privy.systems https://*.helius-rpc.com wss://*.helius-rpc.com https://predca-api.onrender.com https://api.predca.app https://api.jup.ag https://prestocks.com https://explorer-api.walletconnect.com; worker-src 'self' blob:; manifest-src 'self'
 `;
 
 test("public/_headers is the file the export writes to out/_headers", () => {
@@ -24,9 +24,12 @@ test("public/_headers is the file the export writes to out/_headers", () => {
     "Referrer-Policy: no-referrer",
     "X-Frame-Options: DENY",
     "Content-Security-Policy: default-src 'self';",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "img-src 'self' data: blob: https://prestocks.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
     "frame-src https://auth.privy.io https://challenges.cloudflare.com",
     "connect-src 'self' https://auth.privy.io",
-    "https://predca-api.onrender.com https://api.predca.app https://api.jup.ag",
+    "https://predca-api.onrender.com https://api.predca.app https://api.jup.ag https://prestocks.com https://explorer-api.walletconnect.com",
   ]) {
     assert.equal(file.includes(line), true, line);
   }
