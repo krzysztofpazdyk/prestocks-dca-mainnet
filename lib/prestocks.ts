@@ -5,6 +5,7 @@
  * Live prices are not written to sessionStorage.
  */
 
+import { appBasePath } from "@/lib/base-path";
 import {
   applyCompanyData,
   companyDataFromProducts,
@@ -315,9 +316,7 @@ async function fetchViaApiProxy(prices?: Promise<JupPrices>): Promise<{
 
 function localLiveProxyUrl(): string | null {
   if (typeof window === "undefined") return null;
-  const base = (
-    process.env.NEXT_PUBLIC_BASE_PATH || "/prestocks-dca-noir"
-  ).replace(/\/$/, "");
+  const base = appBasePath();
   return `${window.location.origin}${base}/api/prestocks/live/`;
 }
 

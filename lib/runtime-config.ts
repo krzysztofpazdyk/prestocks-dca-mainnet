@@ -4,9 +4,10 @@
  * Never put keys, tokens, or keyed RPC URLs in that file.
  */
 
+import { appBasePath } from "./base-path";
 import { acceptPublicUrl } from "./public-url.mjs";
 
-export { acceptPublicUrl };
+export { acceptPublicUrl, appBasePath };
 
 export type RuntimeConfig = {
   dcaApiUrl: string;
@@ -78,13 +79,6 @@ function warnConfig(): void {
   if (warned) return;
   warned = true;
   console.warn("config.json: nieudane wczytanie, fallback do adresu z buildu");
-}
-
-export function appBasePath(): string {
-  return (process.env.NEXT_PUBLIC_BASE_PATH || "/prestocks-dca-noir").replace(
-    /\/$/,
-    "",
-  );
 }
 
 export function runtimeConfigRequestUrl(now = Date.now()): string {

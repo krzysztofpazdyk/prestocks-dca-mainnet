@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import path from "path";
+import { publicBasePath } from "./lib/base-path";
 import { productionLocalRpcError } from "./lib/cluster";
 
 if (productionLocalRpcError(process.env)) {
@@ -17,14 +18,16 @@ const optionalPrivyModule = path.join(
  *  Node server so we can proxy Jev (TypeSafe blocks browser CORS). */
 const isDev = process.env.NODE_ENV !== "production";
 
-const basePath =
-  process.env.NEXT_PUBLIC_BASE_PATH?.trim() || "/prestocks-dca-noir";
+const basePath = publicBasePath(process.env.NEXT_PUBLIC_BASE_PATH);
+// An explicit "" or "/" is the site root: omit both so assets are `/_next/`.
+const rooted = basePath
+  ? { basePath, assetPrefix: basePath }
+  : {};
 
 const nextConfig: NextConfig = {
   ...(!isDev ? { output: "export" as const } : {}),
   images: { unoptimized: true },
-  basePath,
-  assetPrefix: basePath,
+  ...rooted,
   trailingSlash: true,
   reactStrictMode: true,
   turbopack: {

@@ -18,8 +18,9 @@ import {
   type JupPrices,
 } from "@/lib/jup-prices";
 import { priceRows, type PriceRowFlag } from "@/lib/price-rows";
+import { settledBalanceText } from "@/lib/balance-tile";
 import { isMainnetCluster } from "@/lib/cluster";
-import { proposeMainnetTrio } from "@/lib/exclude-flags";
+import { displayedTop3, proposeMainnetTrio } from "@/lib/exclude-flags";
 import { emptyExcludeBitmap } from "@/lib/mainnet-ix";
 import { PriceLimitNotice } from "@/components/PriceLimitNotice";
 import { useTokenRegistry } from "@/lib/hooks/useTokenRegistry";
@@ -160,29 +161,29 @@ type TopPick = {
 
 type RankView = {
   top3: TopPick[];
-  /** Ranked names beyond the shown trio, so an excluded name can be skipped. */
-  pool: Array<Pick<TopPick, "name" | "deadline_at" | "deadline_invalid">>;
+  /** Full ranked rows, so an excluded name can be replaced from the pool. */
+  pool: TopPick[];
   title: string | null;
   subtitle: string | null;
 };
 
+function toTopPick(row: RankResult["top3"][number]): TopPick {
+  return {
+    name: row.name,
+    score: row.score,
+    priceNow: row.token_price_usd,
+    premiumPct: Number.isFinite(row.premium_pct) ? row.premium_pct : null,
+    premiumSource: row.premium_source,
+    deadline_at: row.deadline_at,
+    deadline_invalid: row.deadline_invalid,
+  };
+}
+
 function rankView(result: RankResult): RankView {
   const ranked = result.scores.length > result.top3.length ? result.scores : result.top3;
   return {
-    top3: result.top3.slice(0, 3).map((row) => ({
-      name: row.name,
-      score: row.score,
-      priceNow: row.token_price_usd,
-      premiumPct: Number.isFinite(row.premium_pct) ? row.premium_pct : null,
-      premiumSource: row.premium_source,
-      deadline_at: row.deadline_at,
-      deadline_invalid: row.deadline_invalid,
-    })),
-    pool: ranked.map((row) => ({
-      name: row.name,
-      deadline_at: row.deadline_at,
-      deadline_invalid: row.deadline_invalid,
-    })),
+    top3: result.top3.slice(0, 3).map(toTopPick),
+    pool: ranked.map(toTopPick),
     title: top3TitleFromRank(result),
     subtitle: result.sourceLabel || null,
   };
@@ -823,7 +824,19 @@ export function OverviewView() {
   const active = rankBlocked
     ? null
     : (generated ?? (restored ? rankView(restored.rank) : null));
-  const top3 = filterPastDeadline(active?.top3 ?? [], priceNow);
+  const rankedForTop3 = filterPastDeadline(
+    active?.pool?.length ? active.pool : (active?.top3 ?? []),
+    priceNow,
+  );
+  // Same exclusion rule as the buy: on-chain bitmap, local prefs, retired
+  // names, then the next ranked name fills the empty slot.
+  const top3 = isMainnetCluster()
+    ? displayedTop3(
+        rankedForTop3,
+        predca.config?.excludeBitmap ?? emptyExcludeBitmap(),
+        readExclusions(),
+      )
+    : filterPastDeadline(active?.top3 ?? [], priceNow);
   const top3Names = top3.map((row) => row.name).join("\u0001");
   // previewBuy is a useCallback (no `this`). Depend on it, not the whole predca object.
   const previewBuy = predca.previewBuy;
@@ -984,6 +997,8 @@ export function OverviewView() {
     predca.status === "error" && predca.vaultUsdc != null
       ? predca.vaultUsdc
       : onChainVaultUsdc;
+  const balanceSettled =
+    connected && (predca.status === "ready" || predca.status === "no_config");
 
   const statusReason =
     predca.status === "loading"
@@ -1105,7 +1120,7 @@ export function OverviewView() {
           ) : null}
           <Stat
             label={t("predca.vault")}
-            value={vaultStat != null ? formatUsd(vaultStat) : "—"}
+            value={settledBalanceText(vaultStat, balanceSettled, formatUsd)}
             unit={
               predca.status === "error" && predca.vaultUsdc != null
                 ? t("overview.rpcStale")
@@ -1453,6 +1468,9 @@ export function OverviewView() {
             <p className="w-full text-[10px] text-[#8b95a8]">
               {t("predca.rentHint")}
             </p>
+            <p className="w-full text-[10px] text-[#8b95a8]">
+              {t("predca.ataReserveHint")}
+            </p>
           </div>
         )}
 
@@ -1476,7 +1494,9 @@ export function OverviewView() {
           },
           {
             label: t("tile.usdcWallet"),
-            value: fmtMoney(displayOwnerUsdc),
+            value: settledBalanceText(displayOwnerUsdc, balanceSettled, (amount) =>
+              formatDollars(amount, 2),
+            ),
             unit: "",
           },
           {

@@ -125,6 +125,8 @@ const pl: Dict = {
     "Pierwsza wpłata = initialize_user + deposit w jednej tx. Budżet dzienny bierze się z Ustawień (ta sama kwota). Zmień go w Ustawieniach, potem wpłać USDC z portfela.",
   "predca.rentHint":
     "Hint: init tworzy UserConfig i konto vaulta — potrzebujesz ~0.002–0.003 SOL na rent (opłata konta).",
+  "predca.ataReserveHint":
+    "Każdy kolejny ticker wymaga jednorazowej rezerwy ok. 0.083 USDC na ATA, zwracanej przy zamknięciu tego ATA.",
   "predca.depositUnavailable":
     "Wpłata niedostępna ({reason}). Podłącz portfel z mintem USDC, by wpłacić.",
   "predca.status.loading": "ładowanie…",
@@ -779,6 +781,8 @@ const en: Dict = {
     "First deposit = initialize_user + deposit in one tx. Daily budget comes from Settings (same amount). Change it in Settings, then deposit USDC from the wallet.",
   "predca.rentHint":
     "Hint: init creates UserConfig and the vault account — you need ~0.002–0.003 SOL for rent (account fee).",
+  "predca.ataReserveHint":
+    "Each new token needs a one-time reserve of about 0.083 USDC for its account (ATA), returned when that account is closed.",
   "predca.depositUnavailable":
     "Deposit unavailable ({reason}). Connect a wallet with the USDC mint configured to deposit.",
   "predca.status.loading": "loading…",

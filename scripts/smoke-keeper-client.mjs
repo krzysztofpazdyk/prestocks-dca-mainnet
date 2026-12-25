@@ -11,8 +11,6 @@ if (!KEEPER) {
   console.error("Set NEXT_PUBLIC_KEEPER_URL. It is empty in the repo and injected only at build time.");
   process.exit(1);
 }
-const SIG_TTL_S = 5 * 60;
-
 const statusAuthCache = new Map();
 const sessionCache = new Map();
 const statusAuthInflight = new Map();
@@ -63,13 +61,62 @@ function clearStatusAuthCache(owner) {
   sessionCache.delete(key);
   removeStoredSession(key);
 }
-function parseExpiresFromMessage(message) {
-  const m = /expires:(\d+)/i.exec(message);
-  return m ? Number(m[1]) : 0;
+function siwsTimestamp(ms) {
+  const whole = Math.floor(ms / 1000) * 1000;
+  return new Date(whole).toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
-function buildKeeperAuthMessage(action, owner) {
-  const expires = Math.floor(Date.now() / 1000) + SIG_TTL_S;
-  return ['Predca keeper authorization', `action:${action}`, `owner:${owner}`, `expires:${expires}`].join('\n');
+function siwsDomain() {
+  const host = globalThis.window?.location?.hostname;
+  if (typeof host === 'string' && host.trim()) return host.trim().toLowerCase();
+  const fromEnv = (process.env.SIWS_DOMAIN || '').trim().toLowerCase();
+  if (fromEnv) return fromEnv;
+  console.error('Set SIWS_DOMAIN or window.location.hostname. The old message format is not used.');
+  process.exit(1);
+}
+function parseExpiresFromMessage(message) {
+  const m = /Expiration Time: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)/.exec(message);
+  if (!m) return 0;
+  const ms = Date.parse(m[1]);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+}
+async function fetchNonce(owner) {
+  const url = `${KEEPER}/nonce?owner=${encodeURIComponent(owner)}`;
+  let resp;
+  try {
+    resp = await fetch(url, { method: 'GET', cache: 'no-store' });
+  } catch (e) {
+    console.error('nonce fetch failed', e.message);
+    process.exit(1);
+  }
+  if (!resp.ok) {
+    console.error('nonce fetch failed', resp.status);
+    process.exit(1);
+  }
+  let body = null;
+  try { body = await resp.json(); } catch { body = null; }
+  const nonce = body && typeof body.nonce === 'string' ? body.nonce.trim() : '';
+  if (!nonce || body.ok === false) {
+    console.error('nonce response did not include a nonce');
+    process.exit(1);
+  }
+  return nonce;
+}
+function buildSiwsMessage(action, owner, nonce, domain, nowMs = Date.now()) {
+  const issued = siwsTimestamp(nowMs);
+  const expires = siwsTimestamp(nowMs + 300 * 1000);
+  return [
+    `${domain} wants you to sign in with your Solana account:`,
+    owner,
+    '',
+    `action:${action}`,
+    '',
+    `URI: https://${domain}`,
+    'Version: 1',
+    'Chain ID: mainnet',
+    `Nonce: ${nonce}`,
+    `Issued At: ${issued}`,
+    `Expiration Time: ${expires}`,
+  ].join('\n');
 }
 
 let signCount = 0;
@@ -84,7 +131,8 @@ async function signMessage(bytes) {
 }
 
 async function signKeeperAuth(action, owner) {
-  const message = buildKeeperAuthMessage(action, owner);
+  const nonce = await fetchNonce(owner);
+  const message = buildSiwsMessage(action, owner, nonce, siwsDomain());
   const sig = await signMessage(new TextEncoder().encode(message));
   return { wallet: owner, owner, message, signature: bs58.encode(sig) };
 }

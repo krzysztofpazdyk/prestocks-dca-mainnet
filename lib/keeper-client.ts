@@ -117,7 +117,16 @@ export type KeeperPrefsPayload = {
 
 export type KeeperSignFn = (message: Uint8Array) => Promise<Uint8Array>;
 
-const SIG_TTL_S = 5 * 60;
+const SIWS_TTL_S = 300;
+const NONCE_ERROR =
+  "Could not fetch a one-time sign-in nonce. Nothing was signed.";
+
+export class KeeperNonceError extends Error {
+  constructor(message = NONCE_ERROR) {
+    super(message);
+    this.name = "KeeperNonceError";
+  }
+}
 
 function bytesToBase58(bytes: Uint8Array): string {
   const ALPH = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -142,15 +151,84 @@ function bytesToBase58(bytes: Uint8Array): string {
   return out;
 }
 
-/** Cleartext message the proxy verifies (action + owner + expiry). */
-export function buildKeeperAuthMessage(action: string, owner: string): string {
-  const expires = Math.floor(Date.now() / 1000) + SIG_TTL_S;
+/** UTC ISO-8601 with a `Z` suffix and no milliseconds. */
+export function siwsTimestamp(ms: number): string {
+  const wholeSeconds = Math.floor(ms / 1000) * 1000;
+  return new Date(wholeSeconds).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/**
+ * SIWS text joined by `\n`, matching backend `parse_siws_message`.
+ * Domain is lower-case and has no port. Expiration is Issued At + 300s.
+ */
+export function buildSiwsKeeperMessage(input: {
+  domain: string;
+  address: string;
+  action: string;
+  nonce: string;
+  nowMs?: number;
+}): string {
+  const domain = input.domain.trim().toLowerCase();
+  const issuedMs = input.nowMs ?? Date.now();
+  const issuedAt = siwsTimestamp(issuedMs);
+  const expiration = siwsTimestamp(issuedMs + SIWS_TTL_S * 1000);
   return [
-    "Predca keeper authorization",
-    `action:${action}`,
-    `owner:${owner}`,
-    `expires:${expires}`,
+    `${domain} wants you to sign in with your Solana account:`,
+    input.address,
+    "",
+    `action:${input.action}`,
+    "",
+    `URI: https://${domain}`,
+    "Version: 1",
+    "Chain ID: mainnet",
+    `Nonce: ${input.nonce}`,
+    `Issued At: ${issuedAt}`,
+    `Expiration Time: ${expiration}`,
   ].join("\n");
+}
+
+function readNonceBody(body: unknown): string | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const record = body as { ok?: unknown; nonce?: unknown };
+  if (record.ok === false) return null;
+  if (typeof record.nonce !== "string") return null;
+  const nonce = record.nonce.trim();
+  if (!nonce || /\s/.test(nonce)) return null;
+  return nonce;
+}
+
+/**
+ * One fresh nonce. Never cached and never retried.
+ * A failure throws KeeperNonceError and does not fall back to the old text.
+ */
+export async function fetchKeeperNonce(owner: string): Promise<string> {
+  await ensureRuntimeConfig();
+  const url = `${keeperUrl()}/nonce?owner=${encodeURIComponent(owner.trim())}`;
+  let resp: Response;
+  try {
+    resp = await fetch(url, { method: "GET", cache: "no-store" });
+  } catch {
+    throw new KeeperNonceError();
+  }
+  if (!resp.ok) throw new KeeperNonceError();
+  try {
+    const nonce = readNonceBody(await resp.json());
+    if (!nonce) throw new KeeperNonceError();
+    return nonce;
+  } catch (err) {
+    if (err instanceof KeeperNonceError) throw err;
+    throw new KeeperNonceError();
+  }
+}
+
+function siwsDomain(): string {
+  const host = window.location.hostname.toLowerCase();
+  if (!host || !/^[a-z0-9.-]+$/.test(host)) {
+    throw new KeeperNonceError(
+      "Could not build the sign-in message for this site. Nothing was signed.",
+    );
+  }
+  return host;
 }
 
 export async function signKeeperAuth(
@@ -158,7 +236,13 @@ export async function signKeeperAuth(
   action: string,
   owner: string,
 ): Promise<{ wallet: string; message: string; signature: string; owner: string }> {
-  const message = buildKeeperAuthMessage(action, owner);
+  const nonce = await fetchKeeperNonce(owner);
+  const message = buildSiwsKeeperMessage({
+    domain: siwsDomain(),
+    address: owner,
+    action,
+    nonce,
+  });
   const sig = await signMessage(new TextEncoder().encode(message));
   return {
     wallet: owner,
@@ -166,6 +250,11 @@ export async function signKeeperAuth(
     message,
     signature: bytesToBase58(sig),
   };
+}
+
+function nonceFailure(err: unknown): { ok: false; error: string } | null {
+  if (err instanceof KeeperNonceError) return { ok: false, error: err.message };
+  return null;
 }
 
 /**
@@ -351,7 +440,14 @@ export async function keeperRegister(
   owner: string,
   signMessage: KeeperSignFn,
 ): Promise<boolean> {
-  const auth = await signKeeperAuth(signMessage, "register", owner);
+  let auth;
+  try {
+    auth = await signKeeperAuth(signMessage, "register", owner);
+  } catch (err) {
+    const failed = nonceFailure(err);
+    if (failed) return false;
+    throw err;
+  }
   const r = await keeperFetch(
     "/register",
     {
@@ -369,7 +465,14 @@ export async function keeperRun(
   owner: string,
   signMessage: KeeperSignFn,
 ): Promise<KeeperRunResult> {
-  const auth = await signKeeperAuth(signMessage, "run", owner);
+  let auth;
+  try {
+    auth = await signKeeperAuth(signMessage, "run", owner);
+  } catch (err) {
+    const failed = nonceFailure(err);
+    if (failed) return failed;
+    throw err;
+  }
   const r = await keeperFetch(
     "/run",
     {
@@ -403,6 +506,8 @@ export async function keeperEnable(
   try {
     auth = await signKeeperAuth(signMessage, "enable", owner);
   } catch (e) {
+    const failed = nonceFailure(e);
+    if (failed) return failed;
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, error: `sign_rejected: ${msg}` };
   }
@@ -439,6 +544,8 @@ export async function keeperDisable(
   try {
     auth = await signKeeperAuth(signMessage, "disable", owner);
   } catch (e) {
+    const failed = nonceFailure(e);
+    if (failed) return failed;
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, error: `sign_rejected: ${msg}` };
   }
@@ -866,6 +973,8 @@ export async function keeperPushPrefs(
   try {
     auth = await signKeeperAuth(signMessage, "prefs", owner);
   } catch (e) {
+    const failed = nonceFailure(e);
+    if (failed) return failed;
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, error: `sign_rejected: ${msg}` };
   }

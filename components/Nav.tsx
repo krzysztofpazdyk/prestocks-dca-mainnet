@@ -14,8 +14,8 @@ export function Nav() {
 
   const links = [
     { href: "/", label: t("nav.overview") },
-    { href: "/ustawienia", label: t("nav.settings") },
-    { href: "/historia", label: t("nav.history") },
+    { href: "/settings", label: t("nav.settings") },
+    { href: "/history", label: t("nav.history") },
   ];
 
   return (
