@@ -82,6 +82,29 @@ test("a failed enable does not commit", () => {
 const DUMMY_KEY = "ts_test_dummy";
 const OWNER = "Owner111111111111111111111111111111111111111";
 
+let nonceSerial = 0;
+
+function nonceResponse(): Response {
+  nonceSerial += 1;
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      owner: OWNER,
+      nonce: `n${nonceSerial}NonceTok`,
+      expiresAt: Math.floor(Date.now() / 1000) + 300,
+      ttlS: 300,
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+function installSiwsHost(): void {
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: { hostname: "predca.app" },
+  });
+}
+
 type Captured = {
   url: string;
   method: string;
@@ -136,6 +159,7 @@ async function withKeeper(
     configurable: true,
     value: globalThis,
   });
+  installSiwsHost();
   const calls: Captured[] = [];
   const logs: string[] = [];
   const consoleMethods = ["log", "debug", "info", "warn", "error"] as const;
@@ -160,6 +184,7 @@ async function withKeeper(
         headers: { "Content-Type": "application/json" },
       });
     }
+    if (url.includes("/nonce")) return nonceResponse();
     return new Response(
       JSON.stringify({
         ok: true,
@@ -487,6 +512,7 @@ describe("enable and disable sign once", { concurrency: false }, () => {
       Object.defineProperty(globalThis, "localStorage", { configurable: true, value: local });
       Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: session });
       Object.defineProperty(globalThis, "window", { configurable: true, value: globalThis });
+      installSiwsHost();
       clearStatusAuthCache();
       const owner = OWNER;
       if (withSession) {
@@ -511,6 +537,7 @@ describe("enable and disable sign once", { concurrency: false }, () => {
             headers: { "Content-Type": "application/json" },
           });
         }
+        if (url.includes("/nonce")) return nonceResponse();
         const method = init?.method ?? "GET";
         if (method === "POST" && url.includes("/enable")) {
           enabledBit = true;
@@ -605,6 +632,7 @@ describe("enable and disable sign once", { concurrency: false }, () => {
     Object.defineProperty(globalThis, "localStorage", { configurable: true, value: local });
     Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: session });
     Object.defineProperty(globalThis, "window", { configurable: true, value: globalThis });
+    installSiwsHost();
     clearStatusAuthCache();
     let signs = 0;
     let statusGets = 0;
@@ -620,6 +648,7 @@ describe("enable and disable sign once", { concurrency: false }, () => {
           headers: { "Content-Type": "application/json" },
         });
       }
+      if (url.includes("/nonce")) return nonceResponse();
       if (url.includes("/status")) statusGets += 1;
       return new Response(JSON.stringify({ ok: false, error: "signature_rejected" }), {
         status: 401,
@@ -667,8 +696,10 @@ test("enable, disable, and prefs each sign once and omit session:status", async 
     const actions: string[] = [];
     const sign = async (message: Uint8Array) => {
       const text = new TextDecoder().decode(message);
-      const action = /^Predca keeper authorization\naction:(\w+)\nowner:/m.exec(text)?.[1];
+      const action = /\naction:(\w+)\n/.exec(text)?.[1];
       assert.equal(typeof action, "string");
+      assert.match(text, /wants you to sign in with your Solana account:\n/);
+      assert.equal(text.includes("Predca keeper authorization"), false);
       assert.equal(text.includes("session:"), false);
       actions.push(action ?? "");
       return Uint8Array.of(actions.length);
@@ -706,7 +737,8 @@ test("a rejected wallet signature sends no keeper request", async () => {
     assert.equal(enabled.ok, false);
     assert.equal(disabled.ok, false);
     assert.equal(pushed.ok, false);
-    assert.equal(calls.length, 0);
+    assert.equal(calls.filter((call) => call.method === "POST").length, 0);
+    assert.equal(calls.filter((call) => call.url.includes("/nonce")).length, 3);
   });
 });
 
@@ -815,6 +847,7 @@ test("a transitional public read keeps enable on and disable off", async () => {
     },
   });
   Object.defineProperty(globalThis, "window", { configurable: true, value: globalThis });
+  installSiwsHost();
   let phase = "buying";
   let signs = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -826,6 +859,7 @@ test("a transitional public read keeps enable on and disable off", async () => {
         headers: { "Content-Type": "application/json" },
       });
     }
+    if (url.includes("/nonce")) return nonceResponse();
     if (method === "POST" && url.includes("/enable")) {
       return new Response(
         JSON.stringify({

@@ -65,3 +65,31 @@ export function proposeMainnetTrio(
   }
   return out;
 }
+
+/**
+ * Rows for the names `proposeMainnetTrio` keeps, in that order.
+ * On-chain bits, local exclusions, and retired mints are skipped.
+ * Later ranked rows fill a slot the trio dropped.
+ */
+export function displayedTop3<T extends { name: string }>(
+  ranked: readonly T[],
+  bitmap: Uint8Array,
+  prefNames: readonly string[],
+): T[] {
+  const names = proposeMainnetTrio(
+    ranked.map((row) => row.name),
+    bitmap,
+    prefNames,
+  );
+  const byNorm = new Map<string, T>();
+  for (const row of ranked) {
+    const key = normTokenName(row.name);
+    if (!byNorm.has(key)) byNorm.set(key, row);
+  }
+  const out: T[] = [];
+  for (const name of names) {
+    const row = byNorm.get(normTokenName(name));
+    if (row) out.push(row);
+  }
+  return out;
+}

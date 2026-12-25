@@ -4,6 +4,7 @@
  * Hosted TYPESAFE must NEVER live in this bundle — only localStorage keys.
  */
 
+import { appBasePath } from "@/lib/base-path";
 import { shown } from "@/lib/i18n";
 import type { RankPrefs } from "@/lib/rank-prefs";
 import { hasKnownDeadline, isDeadlinePast, readRankPrefs } from "@/lib/rank-prefs";
@@ -13,9 +14,7 @@ const XAI_CHAT_URL = "https://api.x.ai/v1/chat/completions";
 const GROK_MODELS = ["grok-4.5", "grok-3-mini", "grok-2-latest"] as const;
 
 function jevProxyUrl(): string {
-  const base = (
-    process.env.NEXT_PUBLIC_BASE_PATH || "/prestocks-dca-noir"
-  ).replace(/\/$/, "");
+  const base = appBasePath();
   if (typeof window !== "undefined") {
     return `${window.location.origin}${base}/api/jev/`;
   }
