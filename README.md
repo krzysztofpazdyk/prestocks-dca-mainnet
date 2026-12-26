@@ -1,201 +1,50 @@
-> **noir 3.0 w repo noir** — UI pod program **predca 3.0** (priced buys v2), przeniesione z `prestocks-dca-noir3.0` (main 609e73b). `basePath` `/prestocks-dca-noir`. Deploy Pages przez workflow `pages.yml`, uruchamiany ręcznie (`workflow_dispatch`); merge do main sam nie publikuje strony.
+# PreStocks DCA
 
-# PreStocks UI — noir 3.0
+Automated weekly dollar-cost averaging (DCA) into tokenized pre-IPO stocks on **Solana Mainnet**.
 
-Interfejs **PreStocks Weekly DCA** w stylu trading desk: głęboki charcoal, neonowy teal/violet, liczby monospace. Wersja UI **v5.0.1**.
+**Live app:** [predca.app](https://predca.app)
 
-Podłączony do programu Anchor **predca 3.0** (custody USDC + config + RunRecord + PriceFeed). Zakup ręczny woła `simulate_buy_v2`: ilość tokena to `floor(usdc / price)` w jednostkach bazowych (6 decimals), nie 1 token za 1 USD. Sieć: **Solana localnet lub devnet** (wybierana przez `NEXT_PUBLIC_RPC_URL`) — bez seedów / kluczy prywatnych w repo.
+## Overview
 
-## Wymagania
+PreStocks DCA lets Solana users fund a personal on-chain USDC vault and run automated or manual purchases of tokenized pre-IPO equities (PreStocks). Users stay in control of their wallet and vault, with direct-route swaps priced through Jupiter and full one-transaction USDC withdrawal.
 
-- Node.js 20+
-- npm
-- `solana-test-validator` (CLI Solana) — do transakcji on-chain
-- Program **predca 3.0** (`Eb3TFLeYi3dHZwoKCBvvUpx3gMnP2XdmMXX3rstUpdwC`)
+## Key Features
 
-## Instalacja
+- **Per-user on-chain USDC vault** powered by the `predca` Anchor program on Solana Mainnet (`4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF`)
+- **Automated & manual DCA buys** with AI-assisted / metric-based asset ranking and optional BYOK keys (TypeSafe / xAI Grok) stored locally in the browser
+- **Jupiter pricing & direct-route swaps** using Jupiter `/price/v3` and `/swap/v1` swap instructions signed directly by the user's wallet
+- **One-transaction full withdrawal** (`withdraw_usdc` with optional `close_user`) returning vault USDC directly to the owner's ATA
+- **Multi-wallet support:** Phantom, Solflare, and Privy (email / Google embedded Solana wallets)
+- **On-chain beta guard:** `ProgramConfig` PDA flag controls beta limits and cadence directly from RPC
+
+## Built with Grok
+
+Built and maintained by [Krzysztof Pazdyk](https://x.com/pazdykkrzysztof) (solo product founder, [Superteam Poland](https://x.com/SuperteamPOL/status/2125863273429864701) member) using **Grok Build** and a multi-agent **Grok Bot** engineering workflow.
+
+## Tech Stack
+
+- **Frontend:** Next.js 16 (static export), React 19, TypeScript, Tailwind CSS 4, Recharts
+- **Solana:** `@coral-xyz/anchor`, `@solana/web3.js`, `@solana/kit`, `@solana/spl-token`
+- **Wallets:** Solana Wallet Adapter (Phantom, Solflare) + `@privy-io/react-auth`
+
+## Local Development
 
 ```bash
-cd ~/prestocks-dca-noir
+npm ci
 cp .env.example .env.local
-npm install
-```
-
-## Localnet + Predca
-
-1. Uruchom validator:
-
-```bash
-solana-test-validator
-```
-
-2. Ustaw CLI na localnet i upewnij się, że **predca** jest zdeployowany (z katalogu `/workspace/predca`):
-
-```bash
-solana config set --url http://127.0.0.1:8899
-anchor deploy   # lub równoważny deploy programu predca
-```
-
-3. Utwórz lokalny mock mint USDC (6 decimals) i wpisz pubkey do env:
-
-```bash
-spl-token create-token --decimals 6
-# skopiuj mint → NEXT_PUBLIC_USDC_MINT w .env.local
-```
-
-Mint **nie jest zahardcodowany** w programie — to konto w instrukcjach. Bez `NEXT_PUBLIC_USDC_MINT` UI pokaże ostrzeżenie i zablokuje init/deposit/withdraw.
-
-4. Dev UI:
-
-```bash
-cd ~/prestocks-dca-noir
 npm run dev
 ```
 
-Aplikacja: [http://localhost:3000/prestocks-dca-noir](http://localhost:3000/prestocks-dca-noir) (`basePath`).
-
-Zmienne (patrz `.env.example`):
-
-| Zmienna | Domyślnie |
-|---------|-----------|
-| `NEXT_PUBLIC_RPC_URL` | `http://127.0.0.1:8899` |
-| `NEXT_PUBLIC_PREDCA_PROGRAM_ID` | `Eb3TFLeYi3dHZwoKCBvvUpx3gMnP2XdmMXX3rstUpdwC` |
-| `NEXT_PUBLIC_USDC_MINT` | `3xtTBfHRf8AKEmhbFYqRoXfi9RaxxiqG9YfifjCjD4qm` (mock devnet) |
-| `NEXT_PUBLIC_DCA_API_URL` | *(puste — fallback z buildu; w runtime wygrywa `config.json`)* |
-| `NEXT_PUBLIC_KEEPER_URL` | *(puste — fallback z buildu; w runtime wygrywa `config.json`)* |
-| `NEXT_PUBLIC_BASE_PATH` | `/prestocks-dca-noir` |
-
-Adres API i keepera nie musi być wbudowany w JS. Przy starcie strona pobiera `${basePath}/config.json` (szablon: `public/config.json`) i używa go przed zmiennymi z buildu.
-
-Priorytet API: niepuste `dcaApiUrl` z `config.json`, potem `NEXT_PUBLIC_DCA_API_URL`, potem pusto (klient nie woła API).
-
-Priorytet keepera: `keeperUrl` z `config.json`, potem `dcaApiUrl` z `config.json` + `/keeper`, potem `NEXT_PUBLIC_KEEPER_URL`, potem `NEXT_PUBLIC_DCA_API_URL` + `/keeper`, potem `http://127.0.0.1:8792`.
-
-```json
-{
-  "dcaApiUrl": "",
-  "keeperUrl": "",
-  "updatedAt": ""
-}
-```
-
-Tylko publiczne adresy `https` (w dev także `http` dla `localhost` i `127.0.0.1`) oraz opcjonalny `updatedAt`. Puste pole oznacza fallback do zmiennej z buildu. **Nie wolno** wpisywać tu kluczy, tokenów, Privy ID, klucza TypeSafe ani adresu RPC z kluczem. Nie commituj prawdziwego adresu tunelu — w repo zostaje pusty szablon.
-
-IDL jest skopiowane do `idl/predca.json` (aplikacja self-contained — bez runtime importu z `/workspace/predca`).
-
-## Build
+### Build, Lint & Test
 
 ```bash
+npm run lint
+npm test
 npm run build
-npm start
 ```
 
-Build **nie wymaga** żywego validatora (tylko typy + IDL).
+## Mainnet Configuration & Deployment
 
-## Ekrany
+Production builds require `NEXT_PUBLIC_CLUSTER=mainnet`, `NEXT_PUBLIC_PREDCA_PROGRAM_ID`, `NEXT_PUBLIC_USDC_MINT`, an HTTPS Helius RPC endpoint (`NEXT_PUBLIC_RPC_URL`), and runtime API/keeper URLs (`NEXT_PUBLIC_DCA_API_URL`, `NEXT_PUBLIC_KEEPER_URL`).
 
-1. **Overview** — salda Predca on-chain (budżet, vault USDC, ostatni RunRecord), Initialize / Deposit / Withdraw, mock holdings pie (off-chain), connect wallet
-2. **Ustawienia** — budżet → `set_weekly_budget` / `initialize_user` gdy portfel + mint; BYOK w localStorage
-3. **Historia** — RunRecord on-chain (skan `run_index` 0…), inaczej mock z adnotacją
-
-`record_run` **nie** jest akcją użytkownika w UI — zapisuje go job off-chain; UI tylko czyta RunRecord.
-
-## Portfel podłączony vs odłączony
-
-| Stan | Zachowanie |
-|------|------------|
-| Odłączony | Mock salda/holdings/historia; brak tx Predca |
-| Podłączony, brak mint | Ostrzeżenie o `NEXT_PUBLIC_USDC_MINT` |
-| Podłączony, brak UserConfig | Przycisk **Initialize** |
-| Podłączony + config | Deposit / Withdraw / zapis budżetu; Historia z chain jeśli są RunRecord |
-
-## BYOK (Bring Your Own Key)
-
-W **Ustawieniach** pole TypeSafe może być już wypełnione kluczem demo. Wklejasz własny, żeby go zastąpić. Zapis w **localStorage** (`noir3.prestocks.TYPESAFE_API_KEY`) — klient nadal wysyła ten klucz do `/rank`. Serwer nie dostaje osobnego fallbacku.
-
-Build z `NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY` wpisuje tę wartość do localStorage **tylko przy pierwszej wizycie** (klucza jeszcze nie ma). Zapis własnego klucza zostaje. Wyczyszczenie pola i zapis zostawia pusty string — Jev nie wraca, dopóki znowu nie zapiszesz klucza. Build bez tej zmiennej zachowuje się jak wcześniej: puste Ustawienia, brak Jev.
-
-`NEXT_PUBLIC_*` trafia do bundla przeglądarki. Klucz demo da się odczytać z JS na Pages. To świadomy kompromis playgroundu, nie sekret serwera. Prawdziwej wartości nie commituj: CI / lokalny `.env.local` (gitignore).
-
-| Klucz | Opis |
-|-------|------|
-| `TYPESAFE_API_KEY` | Jev — demo albo własny klucz w `noir3.prestocks.TYPESAFE_API_KEY`. Jest → etykieta źródła „BYOK · Jev”. Pusto → ranking metryczny. |
-| `XAI_API_KEY` | Grok — **opcjonalny**; pusty = metrics→Jev bez LLM (`noir3.prestocks.XAI_API_KEY`) |
-
-## GitHub Pages (static / DEVNET)
-
-Adres:
-**https://krzysztofpazdyk.github.io/prestocks-dca-noir/**
-
-- Build uses `output: 'export'` with `basePath` / `assetPrefix` `/prestocks-dca-noir`.
-- Production env (`.env.production`) points at **Solana DEVNET** and predca 3.0.
-- API i keeper: serwis Render `https://predca-api.onrender.com` (keeper pod `/keeper`). Workflow ustawia go jako fallback z buildu (`NEXT_PUBLIC_DCA_API_URL`, `NEXT_PUBLIC_KEEPER_URL`) i po buildzie zapisuje `out/config.json` skryptem `scripts/write-runtime-config.mjs`. Szablon `public/config.json` w repo zostaje pusty.
-- Zmiana adresu API bez przebudowy nie jest możliwa (brak gałęzi `gh-pages`, Pages z artefaktu workflow): zmień adres w `.github/workflows/pages.yml` i uruchom workflow ponownie.
-- `NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY` pochodzi z sekretu repozytorium o tej nazwie (ustawiany tylko w workflow). Wartość i tak widać w JS strony. Publiczny Privy App ID jest wpisany w workflow.
-- Deploy: Actions → „Deploy GitHub Pages” → Run workflow na `main` (środowisko `github-pages` dopuszcza tylko `main`).
-
-## Klucze storage (`noir3.`)
-
-localStorage, sessionStorage i cache na `krzysztofpazdyk.github.io` są wspólne dla noir, noir 2.0 i noir 3.0. Ta aplikacja **nie czyta** starych kluczy (bez migracji). Każdy własny klucz ma prefiks `noir3.`:
-
-| Klucz | Gdzie |
-|-------|--------|
-| `noir3.prestocks.TYPESAFE_API_KEY` | localStorage, BYOK Jev |
-| `noir3.prestocks.XAI_API_KEY` | localStorage, BYOK Grok |
-| `noir3.prestocks.session.products` | sessionStorage, katalog produktów |
-| `noir3.prestocks.session.rank` | sessionStorage, ostatni ranking |
-| `noir3.prestocks.deadlineInvalid` | localStorage |
-| `noir3.prestocks.ipoPremiumMatters` | localStorage |
-| `noir3.prestocks.buyDespiteIpo` | localStorage |
-| `noir3.prestocks.exclusions` | localStorage |
-| `noir3.prestocks.companyData.v1` | localStorage |
-| `noir3.prestocks.autoWeeklyBuy` | localStorage (`.{owner}` gdy jest portfel) |
-| `noir3.prestocks.autoWeeklyBuy.meta` | localStorage (`.{owner}`) |
-| `noir3.predca_weekly_budget_usd` | localStorage (`.{owner}`) |
-| `noir3.predca_manual_buy_usd` | localStorage (`.{owner}`), łączna kwota ręcznego zakupu |
-| `noir3.predca_weekly_budget_usd.__migrated` | localStorage, znacznik odrzucenia niescopowanego budżetu |
-| `noir3.predca_weekly_budget_usd.__draft` | sessionStorage |
-| `noir3.predca_mock_portfolio_v1` | localStorage |
-| `noir3.predca.pendingTx.v1.{owner}` | localStorage |
-| `noir3.predca_locale` | localStorage, PL/EN |
-| `noir.mainnet.riskAck.v1.{owner}` | localStorage, tylko flaga `1` (bez cen) |
-| `noir3.predca.keeper.session.{owner}` | localStorage (sesja keepera) |
-
-Brak IndexedDB, ciasteczek aplikacji i service workera. Klucze Privy (`privy-*`, ciasteczka SDK) należą do SDK i nie dostają prefiksu `noir3.`.
-
-## Changelog
-
-- noir 3.0 = predca 3.0 (priced buys v2), first version
-
-## Phantom / Solflare / Privy
-
-Jeden przycisk **Select Wallet** otwiera listę: Phantom, Solflare i — gdy ustawione jest `NEXT_PUBLIC_PRIVY_APP_ID` — Privy. Puste App ID zostawia tylko Phantom i Solflare.
-
-Sieć portfela jest równa `NEXT_PUBLIC_CLUSTER`: `mainnet` → `solana:mainnet`, w każdym innym przypadku (także brak zmiennej) → `solana:devnet`. Aplikacja nigdy nie wybiera mainnetu sama.
-
-## Mainnet (6.0.6)
-
-**Wypłać wszystko** to jedna transakcja: najpierw `createAssociatedTokenAccountIdempotent` dla ATA USDC właściciela (klasyczny Token), potem `withdraw_usdc` na dokładny stan vaulta ze świeżego odczytu RPC, opcjonalnie `close_user` na końcu. Przed podpisem jest blokada SOL (opłata z `getFeeForMessage`, rent ATA z `getMinimumBalanceForRentExemption`, gdy ATA brakuje). Gdy saldo vaulta zmieni się w locie (`InsufficientVault` / `VaultNotEmpty`), odczyt i transakcja są ponawiane dokładnie raz. Ta ścieżka nie woła keepera ani API. Tokeny PreStocks są już w portfelu — wypłata dotyczy tylko USDC. Wypłata, zamknięcie konta i wpłata nie czytają flagi `beta` i nie zależą od trybu.
-
-**Beta.** Flaga `beta` jest bajtem 76 konta `ProgramConfig` (PDA `["config"]`, program mainnet). Odczyt idzie samym RPC (`getAccountInfo`), bez keepera i bez IDL. `true` pokazuje baner i ogranicza budżet automatu do 3 USD (1 USD na akcję) oraz liczy następny automatyczny zakup jako `lastRunTs` + 1 h. `false` chowa baner, zdejmuje limit i wraca do harmonogramu raz dziennie po `end_beta` (`FULL_MIN_INTERVAL` = 86_400). Gdy odczyt się nie uda albo konta nie ma, UI jest fail-closed tylko dla automatu (clamp przy włączonym automacie, baner z dopiskiem, że status jest sprawdzany). Ręczny zakup nie ma odstępu ani limitu kwoty. Kwota ręczna jest osobnym polem (łącznie na bieg, na akcję `floor(raw / 3)`) i idzie jako argument `amount` do `owner_buy_leg`. Nie synchronizuje budżetu automatu. Koszt założenia konta tokena pod banerem to rent Token-2022 ATA z RPC razy kurs SOL/USD z Jupitera. Brak którejkolwiek liczby zostawia zdanie bez kwot.
-
-Zakup automatyczny to jedna próba: kupuje to, co da się kupić, resztę pomija i od razu się kończy. Niewydane USDC zostaje w vaulcie. Nie ma okna czasowego. Zakup ręczny i wypłata są zawsze dostępne. Nowy zakup zastępuje otwarty i zamyka go jako częściowy.
-
-To repo (`prestocks-dca-mainnet`) buduje się z `NEXT_PUBLIC_BASE_PATH=/prestocks-dca-mainnet`. Domyślny klaster w kodzie zostaje `devnet`, dopóki build nie ustawi `NEXT_PUBLIC_CLUSTER=mainnet`.
-
-Mainnet wymaga `NEXT_PUBLIC_PREDCA_PROGRAM_ID` (program z briefu) i `NEXT_PUBLIC_RPC_URL`. URL musi być `https` i hostem `*.helius-rpc.com`. Brak albo zły URL pokazuje ekran błędu konfiguracji i nie woła sieci. Klucz w URL jest publiczny (trafia do bundla) — to celowe. Chris zakłada osobny klucz w panelu Helius i ogranicza go przez Allowed Domains do domeny hostingu. Wartości klucza nie commitujemy. `NEXT_PUBLIC_ALLOW_LOCAL_RPC=1` dopuszcza tylko `http://127.0.0.1` i jest błędem buildu produkcyjnego.
-
-Ceny biorą się wyłącznie z Jupiter `/price/v3` (cache tylko w pamięci, co najwyżej 30 s). Zakup ręczny za każdym kliknięciem woła nowy `GET /swap/v1/quote?onlyDirectRoutes=true`, a potem `POST /swap/v1/swap-instructions`. Przyjmowana jest tylko trasa bezpośrednia USDC → token. Portfel użytkownika jest jedynym podpisującym i płatnikiem opłaty. Wysyłka idzie przez RPC (`sendRawTransaction`), nie przez Jupiter `/swap/v2/execute`.
-
-**Privy:** ta sama aplikacja (`NEXT_PUBLIC_PRIVY_APP_ID`). Chris włącza w dashboardzie Privy Solana mainnet i dopisuje domenę hostingu do allowed origins. App Secret nie trafia do repo.
-
-**Privy** jest opcjonalnym trzecim portfelem (e-mail lub Google + wbudowany portfel Solana). To **osobny adres** niż Phantom i Solflare, więc vault Predca jest pusty, dopóki nie użyjesz faucetu Devnet i wpłaty (init + deposit). Przełączenie portfela przełącza właściciela on-chain, vault i keepera. Auto-buy (keeper) układa własny ranking; ręczny zakup na Overview używa listy metryk z UI — to celowo różne ścieżki.
-
-Publiczny identyfikator (bez App Secret):
-
-```
-NEXT_PUBLIC_PRIVY_APP_ID=
-```
-
-W dashboardzie Privy: **Solana Devnet**, embedded wallets włączone, login email + Google, allowed origins `https://krzysztofpazdyk.github.io` i `http://localhost:3000`. Puste `NEXT_PUBLIC_PRIVY_APP_ID` w `.env.production` jest OK, dopóki App ID nie zostanie wpisane przed buildem Pages. App Secret nie trafia do repo.
-
+Deployment runs manually via GitHub Actions (**Actions → Deploy GitHub Pages → Run workflow** on `main` using `.github/workflows/pages.yml`); merging to `main` does not publish automatically.
