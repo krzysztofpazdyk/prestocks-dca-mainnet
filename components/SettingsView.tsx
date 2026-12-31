@@ -49,10 +49,12 @@ import {
   writeIpoPremiumMatters,
 } from "@/lib/rank-prefs";
 import {
-  keeperPublicStatus,
+  keeperLoginStatus,
   keeperPushPrefs,
+  keeperStatus,
   type KeeperPrefsPayload,
 } from "@/lib/keeper-client";
+import { keeperStatusNeedsSignature } from "@/lib/keeper-enabled";
 import {
   readStoredWeeklyBudgetUsd,
   writeWeeklyBudgetUsd,
@@ -149,7 +151,7 @@ export function SettingsView() {
   const [syncedBaseline, setSyncedBaseline] = useState<PrefsEditBaseline | null>(
     null,
   );
-  /** Public status says a Jev key is stored. The value itself is never shown. */
+  /** Signed-in status says a Jev key is stored. The value itself is never shown. */
   const [keeperHasJevKey, setKeeperHasJevKey] = useState(false);
   const [prefsSaving, setPrefsSaving] = useState(false);
   const [prefsSaveMsg, setPrefsSaveMsg] = useState<string | null>(null);
@@ -252,11 +254,13 @@ export function SettingsView() {
     void refreshStaleCompanyData(base);
   }, []);
 
-  // Hydrate ranking toggles from the public keeper read (authoritative for buys).
+  // Hydrate ranking toggles from the signed-in keeper read (authoritative for buys).
   // prefsReady stays false until that read succeeds, so fields are not edited
   // from a stale local copy. Skip apply when the payload owner is someone else.
+  // A new login re-runs this. Background polls do not.
   const ownerKey = publicKey?.toBase58() ?? "";
   const prefsReady = hydratedOwner === ownerKey;
+  const keeperLoggedIn = autoBuy.keeperLoggedIn;
   useEffect(() => {
     let cancelled = false;
     const ownerKeyAtStart = publicKey?.toBase58() ?? "";
@@ -278,8 +282,12 @@ export function SettingsView() {
 
       const wallet = publicKey?.toBase58() ?? null;
       if (wallet && !isMainnetCluster()) {
+        if (!keeperLoggedIn) {
+          if (cancelled) return;
+          return;
+        }
         try {
-          const status = await keeperPublicStatus(wallet);
+          const status = await keeperStatus(wallet);
           if (cancelled) return;
           if (!status.ok) return;
 
@@ -317,7 +325,7 @@ export function SettingsView() {
     return () => {
       cancelled = true;
     };
-  }, [publicKey]);
+  }, [publicKey, keeperLoggedIn]);
 
   // Persist exclusions (debounced) so ranking reads localStorage mid-session.
   useEffect(() => {
@@ -438,7 +446,44 @@ export function SettingsView() {
     }
     setPrefsSaving(true);
     try {
-      const fresh = await keeperPublicStatus(owner);
+      let fresh = await keeperStatus(owner);
+      if (keeperStatusNeedsSignature(fresh)) {
+        const logged = await keeperLoginStatus(owner, sign);
+        if (!logged.ok) return;
+        if (hydratedOwner !== owner) {
+          const configuredOwner =
+            (typeof logged.owner === "string" && logged.owner.trim()) || null;
+          if (configuredOwner && configuredOwner !== owner) return;
+          setKeeperHasJevKey(logged.hasJevKey === true);
+          let exclusionsRaw = readExclusionsRaw();
+          let deadline = readDeadlineInvalid();
+          let ipo = readIpoPremiumMatters();
+          let buyDespite = readBuyDespiteIpo();
+          if (logged.prefs) {
+            const applied = applyApiPrefsToLocal(logged.prefs);
+            exclusionsRaw = applied.exclusionsRaw;
+            deadline = applied.deadlineInvalid;
+            ipo = applied.ipoPremiumMatters;
+            buyDespite = applied.buyDespiteIpo;
+          }
+          const shown = userExclusions(exclusionsRaw).join(", ");
+          setExclusions(shown);
+          setDeadlineInvalid(deadline);
+          setIpoPremium(ipo);
+          setBuyDespiteIpo(buyDespite);
+          setSyncedBaseline(makePrefsEditBaseline(shown, deadline, ipo, buyDespite));
+          setPrefsSaveMsg(null);
+          setHydratedOwner(owner);
+          return;
+        }
+        fresh = await keeperStatus(owner);
+      }
+      if (!fresh.ok) {
+        setPrefsOk(false);
+        if (prefsOkTimer.current != null) window.clearTimeout(prefsOkTimer.current);
+        setPrefsSaveMsg(t("settings.autoBuyKeeperUnreachable"));
+        return;
+      }
       const decision = decidePrefsSave(fresh, syncedBaseline);
       if (decision.kind === "unreachable") {
         setPrefsOk(false);
@@ -571,6 +616,8 @@ export function SettingsView() {
         <p className="text-[10px] text-[#fbbf24]">+{predca.visibleUnresolvedTxs.length - 2}</p>
       ) : null}
 
+      {isMainnetCluster() || autoBuy.keeperLoggedIn ? (
+      <>
       <div className="block space-y-2 rounded-lg border border-[#1e2633] bg-[#141820] p-5">
         <span className="text-[11px] uppercase tracking-[0.15em] text-[#2dd4bf]">
           {t("settings.exclusions")}
@@ -662,6 +709,8 @@ export function SettingsView() {
           )
         ) : null}
       </div>
+      </>
+      ) : null}
 
       <div className="space-y-2 rounded-lg border border-[#1e2633] bg-[#141820] p-5">
             <label className="block space-y-2">
@@ -721,9 +770,20 @@ export function SettingsView() {
             {budgetTxNotice(predca.okMsg, "ok")}
             {isMainnetCluster() ? null : (
             <div className="border-t border-[#1e2633] pt-4">
-              {connected && !autoBuy.statusChecked ? (
+              {!connected ? null : !autoBuy.keeperLoggedIn ? (
+                <button
+                  type="button"
+                  disabled={autoBuy.loginPending}
+                  onClick={() => {
+                    void autoBuy.loginStatus();
+                  }}
+                  className="min-h-11 w-full rounded border border-[#1e2633] bg-[#0c0e12] px-3 py-2 text-left text-sm text-[#e8eef5] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {t("settings.keeperLogin")}
+                </button>
+              ) : !autoBuy.statusChecked ? (
                 <p className="text-xs text-[#8b95a8]">{t("settings.prefsLoading")}</p>
-              ) : connected && !autoBuy.statusResolved ? (
+              ) : !autoBuy.statusResolved ? (
                 <p className="text-sm text-[#e8eef5]">{t("settings.autoBuyKeeperUnreachable")}</p>
               ) : (
               <Toggle
@@ -747,7 +807,7 @@ export function SettingsView() {
                 }}
               />
               )}
-              {autoBuy.keeperMode || (autoBuy.nextLabel && autoBuy.enabled) ? (
+              {autoBuy.keeperLoggedIn && (autoBuy.keeperMode || (autoBuy.nextLabel && autoBuy.enabled)) ? (
                 <p className="mt-2 text-[10px]">
                   {autoBuy.keeperMode ? (
                     <span
@@ -772,7 +832,7 @@ export function SettingsView() {
                   ) : null}
                 </p>
               ) : null}
-              {autoBuy.message && autoBuy.phase !== "idle" ? (
+              {autoBuy.keeperLoggedIn && autoBuy.message && autoBuy.phase !== "idle" ? (
                 <p
                   title={autoBuyError?.title}
                   className={`mt-2 text-[10px] ${

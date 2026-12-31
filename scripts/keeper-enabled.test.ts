@@ -24,7 +24,16 @@ test("session_required is unknown, never off", () => {
   assert.equal(keeperStatusNeedsSignature({ error: "session_required" }), true);
   assert.equal(keeperStatusNeedsSignature({ error: "keeper_unreachable" }), false);
   assert.equal(keeperStatusNeedsSignature({ error: "sign_rejected: closed" }), true);
+  assert.equal(keeperStatusNeedsSignature({ error: "signature_rejected" }), true);
   assert.equal(keeperStatusNeedsSignature({ error: "public_status_unavailable" }), false);
+  assert.equal(
+    nextAutoBuyEnabled(true, { ok: false, error: "session_required" }, OWNER),
+    true,
+  );
+  assert.equal(
+    nextAutoBuyEnabled(false, { ok: false, error: "signature_rejected" }, OWNER),
+    false,
+  );
   assert.equal(
     keeperEnabledForConnectedOwner(
       { ok: false, error: "public_status_unavailable", enabled: false, owner: OWNER },

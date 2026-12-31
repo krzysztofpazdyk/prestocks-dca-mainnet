@@ -1,7 +1,8 @@
 /**
  * Predca keeper client — public HTTPS (rank API /keeper proxy).
- * Status and prefs are a public read for one wallet (`GET /public/status`).
- * A wallet signature is required only for enable, disable, and prefs.
+ * Status and prefs are a signed-in read for the connected wallet.
+ * The session lives in module memory only. Enable, disable, and prefs
+ * still use their own one-time wallet signatures.
  */
 
 import { autoIntervalMs, type BetaFlag } from "@/lib/beta-limits";
@@ -62,20 +63,20 @@ export type KeeperRunResult = {
   detail?: string;
   /** Client gave up waiting. The daemon may still finish /enable. */
   pending?: boolean;
-  /** Last purchase fee in USD from /public/status. */
+  /** Last purchase fee in USD from the signed-in status read. */
   feeUsd?: number;
-  /** True only when the public status says the purchase fee is on. */
+  /** True only when the signed-in status says the purchase fee is on. */
   feeEnabled?: boolean;
   /** USDC the vault still needs for this purchase, including the fee. */
   need?: number;
   /** Recent purchases: run index and the fee actually charged. Max 52. */
   fees?: PurchaseFeeRow[];
-  /** Ranking prefs from the public status read. Never includes a Jev key. */
+  /** Ranking prefs from the signed-in status read. Never includes a Jev key. */
   prefs?: KeeperPrefsPayload;
   /** True when the keeper has a Jev key stored. The key itself is never returned. */
   hasJevKey?: boolean;
   /**
-   * Allow-listed defer reason from public status.
+   * Allow-listed defer reason from the signed-in status.
    * `user_not_migrated` and `owner_ata_missing` only. Anything else is dropped.
    */
   deferReason?: "user_not_migrated" | "owner_ata_missing";
@@ -259,10 +260,31 @@ function nonceFailure(err: unknown): { ok: false; error: string } | null {
 
 /**
  * Older builds kept a bearer token under this prefix (localStorage, then
- * sessionStorage). Status no longer uses a session. Delete the keys.
+ * sessionStorage). The read session is memory-only. Delete leftover keys.
  * Never read or log the values.
  */
 export const KEEPER_SESSION_PREFIX = "noir3.predca.keeper.session.";
+
+type KeeperReadSession = {
+  owner: string;
+  token: string;
+  /** Unix seconds. */
+  expiresAt: number;
+};
+
+export type KeeperSessionSnapshot = {
+  owner: string | null;
+  loggedIn: boolean;
+};
+
+const LOGGED_OUT: KeeperSessionSnapshot = { owner: null, loggedIn: false };
+
+let readSession: KeeperReadSession | null = null;
+/** Bumped whenever the in-memory session is cleared. Late responses compare it. */
+let sessionGeneration = 0;
+const sessionListeners = new Set<() => void>();
+let sessionSnapshot: KeeperSessionSnapshot = LOGGED_OUT;
+const loginInflight = new Map<string, Promise<KeeperRunResult>>();
 
 function purgeStoragePrefix(storage: Storage | undefined): void {
   if (!storage) return;
@@ -285,12 +307,85 @@ export function purgeStoredKeeperSessions(): void {
 
 purgeStoredKeeperSessions();
 
+function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+function recomputeSessionSnapshot(): KeeperSessionSnapshot {
+  if (!readSession || readSession.expiresAt <= nowSeconds()) return LOGGED_OUT;
+  if (sessionSnapshot.loggedIn && sessionSnapshot.owner === readSession.owner) {
+    return sessionSnapshot;
+  }
+  return { owner: readSession.owner, loggedIn: true };
+}
+
+function publishSession(): void {
+  const next = recomputeSessionSnapshot();
+  if (next === sessionSnapshot) return;
+  sessionSnapshot = next;
+  for (const listener of sessionListeners) listener();
+}
+
+/** `useSyncExternalStore` subscription. Fires when a read session is saved or cleared. */
+export function subscribeKeeperSession(listener: () => void): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+
+export function getKeeperSessionSnapshot(): KeeperSessionSnapshot {
+  const next = recomputeSessionSnapshot();
+  if (next !== sessionSnapshot) sessionSnapshot = next;
+  return sessionSnapshot;
+}
+
+export function getKeeperSessionServerSnapshot(): KeeperSessionSnapshot {
+  return LOGGED_OUT;
+}
+
+/** True when this exact owner has an unexpired in-memory read session. */
+export function hasKeeperReadSession(owner: string): boolean {
+  const key = owner.trim();
+  if (!key || !readSession || readSession.owner !== key) return false;
+  if (readSession.expiresAt <= nowSeconds()) {
+    readSession = null;
+    sessionGeneration += 1;
+    publishSession();
+    return false;
+  }
+  return true;
+}
+
+function dropSession(owner: string, token: string): void {
+  if (!readSession || readSession.owner !== owner || readSession.token !== token) return;
+  readSession = null;
+  sessionGeneration += 1;
+  publishSession();
+}
+
 /**
- * Wallet change and disconnect still call this. There is no status signature
- * cache left; the call only deletes leftover session tokens.
+ * Wallet change and disconnect call this. No argument clears every session.
+ * An owner argument clears the session only when it belongs to that wallet.
+ * The generation counter moves whenever a session is cleared so a late login
+ * or status response cannot be saved afterwards.
  */
-export function clearStatusAuthCache(_owner?: string): void {
+export function clearStatusAuthCache(owner?: string): void {
   purgeStoredKeeperSessions();
+  if (owner !== undefined) {
+    const key = owner.trim();
+    if (readSession && readSession.owner === key) {
+      readSession = null;
+      sessionGeneration += 1;
+      publishSession();
+      return;
+    }
+    if (loginInflight.has(key)) sessionGeneration += 1;
+    return;
+  }
+  readSession = null;
+  sessionGeneration += 1;
+  publishSession();
 }
 
 /** Abort from our timeout, not a daemon answer. */
@@ -530,7 +625,7 @@ export async function keeperEnable(
     },
     120000,
   );
-  return withPublicRefresh(owner, enableResultFromTransport(r));
+  return withStatusRefresh(owner, enableResultFromTransport(r));
 }
 
 export async function keeperDisable(
@@ -575,7 +670,7 @@ export async function keeperDisable(
           : `http_${r.status}`),
     };
   }
-  return withPublicRefresh(owner, { ...r.data, ok: true });
+  return withStatusRefresh(owner, { ...r.data, ok: true });
 }
 
 /**
@@ -667,16 +762,16 @@ function publicReadIsTransitional(st: {
 }
 
 /**
- * After a successful enable, disable, or prefs push, re-read public status.
- * A failed read keeps the action body. A transitional enabled:false does not
- * replace the action's on/off bit. Purchase fields stay on the action result.
+ * After a successful enable, disable, or prefs push, re-read signed-in status.
+ * A failed or missing read keeps the action body. A transitional enabled:false
+ * does not replace the action's on/off bit. Purchase fields stay on the action result.
  */
-async function withPublicRefresh(
+async function withStatusRefresh(
   owner: string,
   action: KeeperRunResult,
 ): Promise<KeeperRunResult> {
   if (!action.ok || action.pending) return action;
-  const fresh = await keeperPublicStatus(owner);
+  const fresh = await keeperStatus(owner);
   if (!fresh.ok) return action;
   const transitional = publicReadIsTransitional(fresh);
   return {
@@ -751,7 +846,7 @@ function parseLastPassLeg(raw: unknown): LastPassLeg | null {
   };
 }
 
-/** Public lastPass. Missing or unusable payloads become null. Unknown text is dropped. */
+/** Signed-in lastPass. Missing or unusable payloads become null. Unknown text is dropped. */
 export function parseLastPass(raw: unknown): LastPass | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const src = raw as Record<string, unknown>;
@@ -848,7 +943,7 @@ function pickPublicFees(raw: unknown): PurchaseFeeRow[] | undefined {
 }
 
 /**
- * Copy only the public status fields. A Jev key, RPC URL, port, session
+ * Copy only the display status fields. A Jev key, RPC URL, port, session
  * token, or other extra field from a careless payload never lands in state.
  */
 function pickPublicStatus(data: KeeperRunResult): KeeperRunResult {
@@ -901,7 +996,7 @@ function pickPublicStatus(data: KeeperRunResult): KeeperRunResult {
 
 const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
-/** Public numbers only. Junk mints and non-digit prices are dropped. */
+/** Display numbers only. Junk mints and non-digit prices are dropped. */
 export function parsePriceLimits(raw: unknown): Record<string, PriceLimitEntry> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: Record<string, PriceLimitEntry> = {};
@@ -919,45 +1014,168 @@ export function parsePriceLimits(raw: unknown): Record<string, PriceLimitEntry> 
   return out;
 }
 
-/**
- * Public keeper status for one wallet. No session, no signature, no auth headers.
- * Network errors and HTTP 5xx are keeper_unreachable (not Off).
- * HTTP 404 is public_status_unavailable (not Off).
- */
-export async function keeperPublicStatus(owner: string): Promise<KeeperRunResult> {
-  const key = owner.trim();
-  if (!key) return { ok: false, error: "wallet_required" };
-  const r = await keeperFetch(
-    `/public/status?owner=${encodeURIComponent(key)}`,
-    { method: "GET" },
-    8000,
-  );
-  if (r.status === 404) {
-    return { ok: false, error: "public_status_unavailable" };
-  }
+function statusUnknown(r: KeeperTransport): KeeperRunResult | null {
+  if (r.status === 404) return { ok: false, error: "public_status_unavailable" };
   if (r.timedOut || r.status === 0 || r.status >= 500 || !r.data) {
     return { ok: false, error: "keeper_unreachable" };
   }
-  if (!r.ok) {
-    return {
-      ok: false,
-      error:
-        publicErrorText(r.data.error) ||
-        publicErrorText(r.data.detail) ||
-        `http_${r.status}`,
-    };
+  return null;
+}
+
+function statusHttpError(r: KeeperTransport): KeeperRunResult {
+  return {
+    ok: false,
+    error:
+      publicErrorText(r.data?.error) ||
+      publicErrorText(r.data?.detail) ||
+      `http_${r.status}`,
+  };
+}
+
+function bodyOwner(data: KeeperRunResult): string {
+  return typeof data.owner === "string" ? data.owner.trim() : "";
+}
+
+function readSessionToken(data: KeeperRunResult): { token: string; expiresAt: number } | null {
+  const src = data as KeeperRunResult & {
+    sessionToken?: unknown;
+    sessionExpiresAt?: unknown;
+  };
+  const token = typeof src.sessionToken === "string" ? src.sessionToken.trim() : "";
+  const expiresAt = src.sessionExpiresAt;
+  if (!token || typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return null;
+  return { token, expiresAt };
+}
+
+/**
+ * One wallet prompt for `action:status`, then `POST /status`.
+ * Concurrent calls for the same wallet share that prompt.
+ * The session is kept only after success, and only if this wallet is still current.
+ */
+export function keeperLoginStatus(
+  owner: string,
+  signMessage: KeeperSignFn,
+): Promise<KeeperRunResult> {
+  const key = owner.trim();
+  if (!key) return Promise.resolve({ ok: false, error: "wallet_required" });
+  const pending = loginInflight.get(key);
+  if (pending) return pending;
+  const job = loginStatusOnce(key, signMessage).finally(() => {
+    if (loginInflight.get(key) === job) loginInflight.delete(key);
+  });
+  loginInflight.set(key, job);
+  return job;
+}
+
+async function loginStatusOnce(
+  owner: string,
+  signMessage: KeeperSignFn,
+): Promise<KeeperRunResult> {
+  const generation = sessionGeneration;
+  purgeStoredKeeperSessions();
+  let auth;
+  try {
+    auth = await signKeeperAuth(signMessage, "status", owner);
+  } catch (err) {
+    const failed = nonceFailure(err);
+    if (failed) return { ok: false, error: failed.error };
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `sign_rejected: ${msg}` };
   }
+  if (generation !== sessionGeneration) return { ok: false, error: "session_required" };
+  const r = await keeperFetch(
+    "/status",
+    {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(auth),
+    },
+    8000,
+  );
+  if (generation !== sessionGeneration) return { ok: false, error: "session_required" };
+  if (r.status === 401 || r.status === 403) {
+    return { ok: false, error: "signature_rejected" };
+  }
+  const unknown = statusUnknown(r);
+  if (unknown) return unknown;
+  if (!r.ok || !r.data || r.data.ok === false) {
+    return r.data ? statusHttpError(r) : { ok: false, error: "session_required" };
+  }
+  const ownerOnBody = bodyOwner(r.data);
+  if (ownerOnBody && ownerOnBody !== owner) return { ok: false };
+  const session = readSessionToken(r.data);
+  if (!session || session.expiresAt <= nowSeconds()) {
+    return { ok: false, error: "session_required" };
+  }
+  if (generation !== sessionGeneration) return { ok: false, error: "session_required" };
+  if (readSession && readSession.owner !== owner) return { ok: false, error: "session_required" };
+  readSession = { owner, token: session.token, expiresAt: session.expiresAt };
+  publishSession();
   return pickPublicStatus(r.data);
 }
 
 /**
- * Silent per-owner status. Same read as keeperPublicStatus.
- * Does not sign and does not mint a session.
+ * Silent per-owner status. Does not sign and does not open the wallet.
+ * No session sends no request. Network errors, timeouts, 404, and 5xx stay
+ * unknown and are never auto-buy Off.
  */
 export async function keeperStatus(owner?: string): Promise<KeeperRunResult> {
   purgeStoredKeeperSessions();
-  if (!owner?.trim()) return { ok: false, error: "wallet_required" };
-  return keeperPublicStatus(owner.trim());
+  const key = owner?.trim() ?? "";
+  if (!key) return { ok: false, error: "wallet_required" };
+  if (!readSession || readSession.owner !== key || readSession.expiresAt <= nowSeconds()) {
+    if (readSession && readSession.owner === key && readSession.expiresAt <= nowSeconds()) {
+      readSession = null;
+      sessionGeneration += 1;
+      publishSession();
+    }
+    return { ok: false, error: "session_required" };
+  }
+  const generation = sessionGeneration;
+  const token = readSession.token;
+  const r = await keeperFetch(
+    `/status?owner=${encodeURIComponent(key)}`,
+    {
+      method: "GET",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${token}` },
+    },
+    8000,
+  );
+  if (
+    generation !== sessionGeneration ||
+    !readSession ||
+    readSession.owner !== key ||
+    readSession.token !== token
+  ) {
+    return { ok: false, error: "session_required" };
+  }
+  if (r.status === 401) {
+    dropSession(key, token);
+    return { ok: false, error: "session_required" };
+  }
+  if (r.status === 403) {
+    dropSession(key, token);
+    return { ok: false };
+  }
+  const unknown = statusUnknown(r);
+  if (unknown) return unknown;
+  if (!r.ok || !r.data) return statusHttpError(r);
+  const ownerOnBody = bodyOwner(r.data);
+  if (ownerOnBody && ownerOnBody !== key) return { ok: false };
+  const refreshed = readSessionToken(r.data);
+  if (
+    refreshed &&
+    generation === sessionGeneration &&
+    readSession &&
+    readSession.owner === key &&
+    readSession.token === token
+  ) {
+    readSession = { owner: key, token, expiresAt: refreshed.expiresAt };
+    publishSession();
+  }
+  return pickPublicStatus(r.data);
 }
 
 /** Push Settings prefs — one wallet signature (action:prefs). */
@@ -1000,7 +1218,7 @@ export async function keeperPushPrefs(
           : `http_${r.status || 0}`),
     };
   }
-  const refreshed = await withPublicRefresh(owner, { ...r.data, ok: true });
+  const refreshed = await withStatusRefresh(owner, { ...r.data, ok: true });
   return {
     ok: true,
     prefs: refreshed.prefs ?? r.data.prefs,
@@ -1008,7 +1226,7 @@ export async function keeperPushPrefs(
   };
 }
 
-/** Prefs from the public status read. No signature. */
+/** Prefs from the signed-in status read. No signature and no request without a session. */
 export async function keeperGetPrefs(
   owner?: string,
 ): Promise<{
@@ -1017,10 +1235,7 @@ export async function keeperGetPrefs(
   hasJevKey?: boolean;
   error?: string;
 }> {
-  if (!owner?.trim()) {
-    return { ok: false, error: "wallet_required" };
-  }
-  const st = await keeperPublicStatus(owner);
+  const st = await keeperStatus(owner);
   if (!st.ok) {
     return { ok: false, error: st.error };
   }

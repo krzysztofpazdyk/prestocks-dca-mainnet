@@ -37,7 +37,7 @@ export type PrefsSaveDecision =
   | { kind: "save" };
 
 /**
- * Just before the prefs signature. A failed public read does not sign.
+ * Just before the prefs signature. A failed signed-in read does not sign.
  * Prefs that differ from the edit's start reload instead of posting.
  */
 export function decidePrefsSave(
@@ -67,7 +67,7 @@ export function prefsEditBaselinesEqual(
 }
 
 /**
- * Public status prefs, with any omitted field left as the edit started.
+ * Signed-in status prefs, with any omitted field left as the edit started.
  * Does not write localStorage.
  */
 export function baselineFromKeeperPrefs(

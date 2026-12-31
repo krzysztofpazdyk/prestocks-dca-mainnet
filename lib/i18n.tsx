@@ -337,6 +337,7 @@ const pl: Dict = {
   "settings.autoWeeklyConfirmCancel": "Anuluj",
   "settings.autoBuyKeeperUnreachable":
     "Auto-zakup: system zakupów nieosiągalny, stan nieznany",
+  "settings.keeperLogin": "Zaloguj portfelem",
   "settings.prefsKeeperChanged":
     "Ustawienia w systemie zakupów zmieniły się – wczytano je, sprawdź i zapisz ponownie",
   "settings.jevKeySaved": "Klucz zapisany w systemie zakupów",
@@ -993,6 +994,7 @@ const en: Dict = {
   "settings.autoWeeklyConfirmCancel": "Cancel",
   "settings.autoBuyKeeperUnreachable":
     "Auto-buy: the purchase service is unreachable, status unknown",
+  "settings.keeperLogin": "Sign in with wallet",
   "settings.prefsKeeperChanged":
     "Purchase service settings changed – reloaded, review and save again",
   "settings.jevKeySaved": "Key saved in the purchase service",

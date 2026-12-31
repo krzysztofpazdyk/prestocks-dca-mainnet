@@ -3,8 +3,16 @@
  * User prefs still exclude by name. The obsolete u8 flag is not read.
  */
 
+import { isProductExcluded } from "@/lib/exclusions";
 import { bitmapWithBit, emptyExcludeBitmap } from "@/lib/mainnet-ix";
-import { isActiveMint, mintForName, nameForMint, walletTokens } from "@/lib/token-registry";
+import {
+  canonicalToken,
+  isActiveMint,
+  mintForName,
+  nameForMint,
+  tokenByCanonical,
+  walletTokens,
+} from "@/lib/token-registry";
 
 export { bitmapWithBit, emptyExcludeBitmap };
 
@@ -67,29 +75,61 @@ export function proposeMainnetTrio(
 }
 
 /**
- * Rows for the names `proposeMainnetTrio` keeps, in that order.
- * On-chain bits, local exclusions, and retired mints are skipped.
- * Later ranked rows fill a slot the trio dropped.
+ * Recommendation-only alias check. Purchase authorization still uses
+ * `mintExcluded`, which compares names with whitespace removed.
+ * Ranking also drops punctuation variants (`Space-X` / `SpaceX`) and a mint
+ * resolved from an exclusion name.
  */
-export function displayedTop3<T extends { name: string }>(
+function recommendationExcluded(
+  row: { name: string; mint?: string | null },
+  prefNames: readonly string[],
+): boolean {
+  const prefs = [...prefNames];
+  if (isProductExcluded(row, prefs)) return true;
+  const resolved = tokenByCanonical(row.name);
+  if (resolved) {
+    if (isProductExcluded({ name: resolved.name, mint: resolved.mint }, prefs)) return true;
+    if (prefNames.some((pref) => canonicalToken(pref) === canonicalToken(resolved.name))) {
+      return true;
+    }
+  }
+  if (prefNames.some((pref) => canonicalToken(pref) === canonicalToken(row.name))) return true;
+  const rowMint = (row.mint && row.mint.trim()) || mintForName(row.name);
+  if (!rowMint) return false;
+  for (const pref of prefNames) {
+    const excludedMint = mintForName(pref);
+    if (excludedMint && excludedMint === rowMint) return true;
+  }
+  return false;
+}
+
+/**
+ * Rows for the names `proposeMainnetTrio` keeps, in that order.
+ * On-chain bits, local exclusions, punctuation aliases, and retired mints are skipped.
+ * Later ranked rows fill a slot the trio dropped.
+ * `proposeMainnetTrio` itself is unchanged.
+ */
+export function displayedTop3<T extends { name: string; mint?: string | null }>(
   ranked: readonly T[],
   bitmap: Uint8Array,
   prefNames: readonly string[],
 ): T[] {
+  const allowed = ranked.filter((row) => !recommendationExcluded(row, prefNames));
   const names = proposeMainnetTrio(
-    ranked.map((row) => row.name),
+    allowed.map((row) => row.name),
     bitmap,
     prefNames,
   );
-  const byNorm = new Map<string, T>();
-  for (const row of ranked) {
-    const key = normTokenName(row.name);
-    if (!byNorm.has(key)) byNorm.set(key, row);
+  const byCanon = new Map<string, T>();
+  for (const row of allowed) {
+    const key = canonicalToken(row.name);
+    if (!byCanon.has(key)) byCanon.set(key, row);
   }
   const out: T[] = [];
   for (const name of names) {
-    const row = byNorm.get(normTokenName(name));
-    if (row) out.push(row);
+    const row = byCanon.get(canonicalToken(name));
+    if (!row || recommendationExcluded(row, prefNames)) continue;
+    out.push(row);
   }
   return out;
 }
