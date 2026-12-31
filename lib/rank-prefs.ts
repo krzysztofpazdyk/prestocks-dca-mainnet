@@ -123,6 +123,44 @@ export function filterPastDeadline<T extends DeadlineRow>(
 }
 
 /**
+ * Non-mainnet recommendation list. Keeps ranking order, drops excluded and
+ * expired rows, then fills empty slots from the pool. Never puts an excluded
+ * or expired row back to reach three.
+ */
+export function recommendTop3<
+  T extends DeadlineRow & { name: string; mint?: string | null },
+>(
+  top3: readonly T[],
+  pool: readonly T[],
+  exclusions: readonly string[],
+  now: number = Date.now(),
+): T[] {
+  const names = [...exclusions];
+  const eligible = (rows: readonly T[]): T[] =>
+    filterProducts(filterPastDeadline([...rows], now), names);
+  const out: T[] = [];
+  const seen = new Set<string>();
+  const push = (row: T) => {
+    const nameKey = row.name.trim().toLowerCase();
+    const mintKey = row.mint ? `mint:${row.mint}` : "";
+    if (!nameKey || seen.has(nameKey) || (mintKey && seen.has(mintKey))) return;
+    seen.add(nameKey);
+    if (mintKey) seen.add(mintKey);
+    out.push(row);
+  };
+  for (const row of eligible(top3)) {
+    if (out.length >= 3) break;
+    push(row);
+  }
+  if (out.length >= 3) return out;
+  for (const row of eligible(pool)) {
+    if (out.length >= 3) break;
+    push(row);
+  }
+  return out;
+}
+
+/**
  * Always drop names past expiry. Toggle OFF (`allowWithDeadline=false`) also
  * drops names that have any known deadline (still in the future). Toggle ON
  * keeps those until the date passes. `deadlinesUnimportant=true` is ON.

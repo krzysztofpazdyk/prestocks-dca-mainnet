@@ -104,7 +104,7 @@ import {
   fetchPrestocksProducts,
   fillNoticeVars,
 } from "@/lib/prestocks";
-import { filterPastDeadline } from "@/lib/rank-prefs";
+import { filterPastDeadline, recommendTop3 } from "@/lib/rank-prefs";
 import {
   parseRankSession,
   rankPrefsKey,
@@ -836,7 +836,12 @@ export function OverviewView() {
         predca.config?.excludeBitmap ?? emptyExcludeBitmap(),
         readExclusions(),
       )
-    : filterPastDeadline(active?.top3 ?? [], priceNow);
+    : recommendTop3(
+        filterPastDeadline(active?.top3 ?? [], priceNow),
+        active?.pool ?? [],
+        readExclusions(),
+        priceNow,
+      );
   const top3Names = top3.map((row) => row.name).join("\u0001");
   // previewBuy is a useCallback (no `this`). Depend on it, not the whole predca object.
   const previewBuy = predca.previewBuy;

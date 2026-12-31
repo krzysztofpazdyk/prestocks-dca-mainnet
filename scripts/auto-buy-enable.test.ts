@@ -9,8 +9,9 @@ import {
   clearStatusAuthCache,
   keeperDisable,
   keeperEnable,
-  keeperPublicStatus,
+  keeperLoginStatus,
   keeperPushPrefs,
+  keeperStatus,
 } from "../lib/keeper-client";
 import {
   baselineFromKeeperPrefs,
@@ -335,7 +336,7 @@ function settingsSource(): string {
   return readFileSync(new URL("../components/SettingsView.tsx", import.meta.url), "utf8");
 }
 
-test("status is a public read and there is no Sign bar", () => {
+test("status is a signed-in read and there is no automatic sign bar", () => {
   const hook = hookSource();
   const settings = settingsSource();
   const layout = readFileSync(new URL("../app/layout.tsx", import.meta.url), "utf8");
@@ -346,28 +347,36 @@ test("status is a public read and there is no Sign bar", () => {
     assert.equal(source.includes("interactive: true"), false);
     assert.equal(source.includes("auto.status.sign"), false);
     assert.equal(source.includes("autoBuySignInBar"), false);
+    assert.equal(source.includes("keeperPublicStatus"), false);
+    assert.equal(source.includes("/public/status"), false);
   }
   assert.equal(hook.includes("POST /status"), false);
   assert.equal(settings.includes('t("auto.status.sign")'), false);
+  assert.equal(hook.includes("isMainnetCluster()) return"), true);
 
   const startCycle = hook.slice(
     hook.indexOf("const startCycle = useCallback"),
     hook.indexOf("const tick = useCallback"),
   );
-  assert.match(startCycle, /await keeperPublicStatus\(cycleOwner\)/);
+  assert.match(startCycle, /keeperLoginStatus\(cycleOwner, sign\)/);
+  assert.match(startCycle, /await keeperStatus\(cycleOwner\)/);
+  const loginAt = startCycle.indexOf("keeperLoginStatus");
+  const budgetAt = startCycle.indexOf("setWeeklyBudget");
+  assert.ok(loginAt > 0 && budgetAt > loginAt);
   assert.match(startCycle, /await keeperEnable\(/);
   assert.match(startCycle, /applyAutoBuyActionStatus\(true, st\)/);
   assert.match(startCycle, /sign_rejected/);
+  assert.match(startCycle, /session_required|keeperStatusNeedsSignature/);
   const catchBlock = startCycle.slice(
     startCycle.indexOf("} catch (e) {"),
     startCycle.indexOf("} finally {"),
   );
-  assert.doesNotMatch(catchBlock, /keeperPublicStatus|keeperStatus/);
+  assert.doesNotMatch(catchBlock, /keeperPublicStatus|keeperStatus\(/);
   const forceOff = startCycle.slice(
     startCycle.indexOf("const forceOff"),
     startCycle.indexOf("const pollPendingEnable"),
   );
-  assert.doesNotMatch(forceOff, /keeperPublicStatus|keeperStatus|interactive:\s*true/);
+  assert.doesNotMatch(forceOff, /keeperPublicStatus|keeperStatus\(|interactive:\s*true/);
 
   const setEnabled = hook.slice(
     hook.indexOf("const setEnabled = useCallback"),
@@ -375,14 +384,15 @@ test("status is a public read and there is no Sign bar", () => {
   );
   assert.match(setEnabled, /await keeperDisable\(/);
   assert.match(setEnabled, /applyAutoBuyActionStatus\(false, st\)/);
-  assert.match(setEnabled, /keeperPublicStatus\(owner\)/);
+  assert.match(setEnabled, /keeperStatus\(owner\)/);
   assert.match(setEnabled, /sign_rejected/);
 
   const saveAt = settings.indexOf("async function signAndSavePrefs");
-  const readAt = settings.indexOf("keeperPublicStatus(owner)", saveAt);
+  const readAt = settings.indexOf("keeperStatus(owner)", saveAt);
   const pushAt = settings.indexOf("keeperPushPrefs(", saveAt);
   const reloadAt = settings.indexOf('t("settings.prefsKeeperChanged")', saveAt);
   assert.ok(saveAt > 0 && readAt > saveAt && reloadAt > readAt && pushAt > reloadAt);
+  assert.match(settings, /settings\.keeperLogin/);
 
   assert.match(settings, /t\("settings\.autoBuyKeeperUnreachable"\)/);
   assert.match(settings, /t\("settings\.jevKeySaved"\)/);
@@ -529,8 +539,11 @@ describe("enable and disable sign once", { concurrency: false }, () => {
         return Uint8Array.of(signs);
       };
       let enabledBit = false;
+      let sentStored = false;
       globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        const headerBlob = JSON.stringify(init?.headers ?? {});
+        if (headerBlob.includes("tab-session")) sentStored = true;
         if (url.includes("config.json")) {
           return new Response(JSON.stringify({ dcaApiUrl: "", keeperUrl: "" }), {
             status: 200,
@@ -575,27 +588,33 @@ describe("enable and disable sign once", { concurrency: false }, () => {
       try {
         const enabled = await keeperEnable(owner, true, sign, { exclusions: ["xAI"] });
         assert.equal(enabled.ok, true);
+        assert.equal(enabled.enabled, true);
         assert.equal(signs, 1);
-        const afterEnable = await keeperPublicStatus(owner);
-        assert.equal(signs, 1, withSession ? "session enable" : "no-session enable");
-        assert.equal(afterEnable.ok, true);
-        assert.equal(afterEnable.enabled, true);
+        const afterEnable = await keeperStatus(owner);
+        assert.equal(signs, 1, withSession ? "stored token enable" : "no-session enable");
+        assert.equal(afterEnable.ok, false);
+        assert.equal(afterEnable.error, "session_required");
+        assert.equal(typeof afterEnable.enabled, "undefined");
         const on = applyAutoBuyActionStatus(true, afterEnable);
         assert.equal(on.enabled, true);
-        assert.equal(on.needsSignature, false);
-        assert.equal(on.touchStatusResolved, true);
-        assert.equal(session.getItem(`${KEEPER_SESSION_PREFIX}${owner}`), keptSession);
+        assert.equal(on.needsSignature, true);
+        assert.equal(on.touchStatusResolved, false);
+        assert.equal(session.getItem(`${KEEPER_SESSION_PREFIX}${owner}`), null);
+        assert.equal(sentStored, false);
+        assert.equal(withSession ? keptSession != null : keptSession == null, true);
 
         signs = 0;
         const disabled = await keeperDisable(owner, sign);
         assert.equal(disabled.ok, true);
+        assert.equal(disabled.enabled, false);
         assert.equal(signs, 1);
-        const afterDisable = await keeperPublicStatus(owner);
-        assert.equal(signs, 1, withSession ? "session disable" : "no-session disable");
-        assert.equal(afterDisable.enabled, false);
+        const afterDisable = await keeperStatus(owner);
+        assert.equal(signs, 1, withSession ? "stored token disable" : "no-session disable");
+        assert.equal(afterDisable.error, "session_required");
         const off = applyAutoBuyActionStatus(false, afterDisable);
         assert.equal(off.enabled, false);
-        assert.equal(off.needsSignature, false);
+        assert.equal(off.needsSignature, true);
+        assert.equal(off.touchStatusResolved, false);
       } finally {
         resetRuntimeConfigForTests();
         clearStatusAuthCache();
@@ -666,11 +685,12 @@ describe("enable and disable sign once", { concurrency: false }, () => {
       assert.equal(disabled.ok, false);
       assert.equal(signs, 1);
       assert.equal(statusGets, 0);
-      const silent = await keeperPublicStatus(OWNER);
+      const silent = await keeperStatus(OWNER);
       assert.equal(signs, 1);
       assert.equal(silent.ok, false);
+      assert.equal(silent.error, "session_required");
       assert.equal(typeof silent.enabled, "undefined");
-      assert.equal(statusGets, 1);
+      assert.equal(statusGets, 0);
       const patch = applyAutoBuyActionStatus(false, { error: "keeper_unreachable" });
       assert.equal(patch.needsSignature, false);
       assert.equal(patch.enabled, false);
@@ -717,9 +737,11 @@ test("enable, disable, and prefs each sign once and omit session:status", async 
     assert.equal(posts(calls, "/status").length, 0);
     assert.equal(posts(calls, "/session").length, 0);
     const reads = calls.filter(
-      (call) => call.method === "GET" && call.url.includes("/public/status?owner="),
+      (call) =>
+        call.url.includes("/public/status") ||
+        (call.method === "GET" && call.url.includes("/status?")),
     );
-    assert.equal(reads.length, 3);
+    assert.equal(reads.length, 0);
   });
 });
 
@@ -742,7 +764,7 @@ test("a rejected wallet signature sends no keeper request", async () => {
   });
 });
 
-test("a changed public prefs read does not sign or post", async () => {
+test("a changed signed-in prefs read does not sign or post again", async () => {
   const previousFetch = globalThis.fetch;
   const previousWindow = globalThis.window;
   const previousKeeper = process.env.NEXT_PUBLIC_KEEPER_URL;
@@ -750,13 +772,31 @@ test("a changed public prefs read does not sign or post", async () => {
   delete process.env.NEXT_PUBLIC_KEEPER_URL;
   delete process.env.NEXT_PUBLIC_DCA_API_URL;
   Object.defineProperty(globalThis, "window", { configurable: true, value: globalThis });
+  installSiwsHost();
+  clearStatusAuthCache();
   const calls: Captured[] = [];
-  const signs = 0;
+  let signs = 0;
+  const prefsBody = {
+    ok: true,
+    enabled: true,
+    owner: OWNER,
+    phase: "idle",
+    hasJevKey: true,
+    sessionToken: "prefs-session",
+    sessionExpiresAt: Math.floor(Date.now() / 1000) + 3600,
+    prefs: {
+      exclusions: ["Kalshi"],
+      deadlines_unimportant: true,
+      premiums_matter: false,
+      buy_despite_ipo: true,
+    },
+  };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
     calls.push({
       url,
-      method: init?.method ?? "GET",
+      method,
       body: typeof init?.body === "string" ? init.body : "",
       headers: headerText(init?.headers),
     });
@@ -766,33 +806,36 @@ test("a changed public prefs read does not sign or post", async () => {
         headers: { "Content-Type": "application/json" },
       });
     }
-    if ((init?.method ?? "GET").toUpperCase() === "POST") {
+    if (url.includes("/nonce")) return nonceResponse();
+    if (method === "POST" && url.includes("/status")) {
+      return new Response(JSON.stringify(prefsBody), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (method === "POST") {
       return new Response(JSON.stringify({ ok: false, error: "should_not_post" }), {
         status: 500,
         headers: { "Content-Type": "application/json" },
       });
     }
-    return new Response(
-      JSON.stringify({
-        ok: true,
-        enabled: true,
-        owner: OWNER,
-        phase: "idle",
-        hasJevKey: true,
-        prefs: {
-          exclusions: ["Kalshi"],
-          deadlines_unimportant: true,
-          premiums_matter: false,
-          buy_despite_ipo: true,
-        },
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
+    return new Response(JSON.stringify(prefsBody), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
   }) as typeof fetch;
   resetRuntimeConfigForTests();
   try {
+    const signedIn = await keeperLoginStatus(OWNER, async () => {
+      signs += 1;
+      return Uint8Array.of(signs);
+    });
+    assert.equal(signedIn.ok, true);
+    assert.equal(signs, 1);
+    const postsBeforeRead = calls.filter((call) => call.method === "POST").length;
+    signs = 0;
     const start = makePrefsEditBaseline("OpenAI", false, true, false);
-    const fresh = await keeperPublicStatus(OWNER);
+    const fresh = await keeperStatus(OWNER);
     const decision = decidePrefsSave(fresh, start);
     assert.equal(decision.kind, "reload");
     if (decision.kind === "reload") {
@@ -807,9 +850,10 @@ test("a changed public prefs read does not sign or post", async () => {
     assert.equal(posts(calls, "/prefs").length, 0);
     assert.equal(posts(calls, "/enable").length, 0);
     assert.equal(posts(calls, "/disable").length, 0);
-    assert.equal(calls.some((call) => call.method === "POST"), false);
+    assert.equal(calls.filter((call) => call.method === "POST").length, postsBeforeRead);
   } finally {
     resetRuntimeConfigForTests();
+    clearStatusAuthCache();
     globalThis.fetch = previousFetch;
     if (previousWindow === undefined) delete (globalThis as { window?: Window }).window;
     else globalThis.window = previousWindow;

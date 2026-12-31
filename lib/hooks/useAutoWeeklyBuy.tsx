@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
@@ -17,12 +18,17 @@ import { isMainnetCluster } from "@/lib/cluster";
 import { type PurchaseFeeRow } from "@/lib/fee-display";
 import {
   clearStatusAuthCache,
+  getKeeperSessionServerSnapshot,
+  getKeeperSessionSnapshot,
+  hasKeeperReadSession,
   keeperDisable,
   keeperEnable,
   keeperHealth,
   keeperHealthInfo,
+  keeperLoginStatus,
   keeperNextBuyAtMs,
-  keeperPublicStatus,
+  keeperStatus,
+  subscribeKeeperSession,
   type KeeperMode,
   type KeeperRunResult,
   type LastPass,
@@ -66,6 +72,7 @@ import { autoIntervalMs, betaMaxUsdLabel, gateEnableAuto } from "@/lib/beta-limi
 import {
   applyAutoBuyActionStatus,
   autoBuyStatusIsTransitional,
+  keeperStatusNeedsSignature,
   nextAutoBuyEnabled,
 } from "@/lib/keeper-enabled";
 import { readTypesafeKey } from "@/lib/keys";
@@ -97,18 +104,24 @@ export type AutoWeeklyBuyApi = {
   due: boolean;
   /** From daemon /health|/status — same flag that gates real txs. */
   keeperMode: KeeperMode | null;
-  /** This owner's on/off bit was read. False while the first public read is in flight or failed. */
+  /** This owner's on/off bit was read. False while the first signed-in read is in flight or failed. */
   statusResolved: boolean;
-  /** A public status read for this owner has finished. */
+  /** A signed-in status read for this owner has finished. */
   statusChecked: boolean;
-  /** Public status says the purchase fee is on. Unknown stays false. */
+  /** Signed-in status says the purchase fee is on. Unknown stays false. */
   feeEnabled: boolean;
-  /** Recent runs from /public/status. Empty until a read succeeds. */
+  /** Recent runs from the signed-in status. Empty until a read succeeds. */
   fees: PurchaseFeeRow[];
-  /** Last automatic attempt from public status. Null when the read has none. */
+  /** Last automatic attempt from signed-in status. Null when the read has none. */
   lastPass: LastPass | null;
-  /** Price-limit alerts from public status. Empty when the keeper cleared them. */
+  /** Price-limit alerts from signed-in status. Empty when the keeper cleared them. */
   priceLimits: Record<string, PriceLimitEntry>;
+  /** This wallet has an in-memory read session. */
+  keeperLoggedIn: boolean;
+  /** A login signature request is open. */
+  loginPending: boolean;
+  /** Explicit sign-in. Never called from polling or page load. */
+  loginStatus: () => Promise<void>;
 };
 
 const AutoWeeklyBuyContext = createContext<AutoWeeklyBuyApi | null>(null);
@@ -156,6 +169,13 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
   const [priceLimits, setPriceLimits] = useState<Record<string, PriceLimitEntry>>({});
 
   const ownerKey = publicKey?.toBase58() ?? null;
+  const sessionSnap = useSyncExternalStore(
+    subscribeKeeperSession,
+    getKeeperSessionSnapshot,
+    getKeeperSessionServerSnapshot,
+  );
+  const keeperLoggedIn = sessionSnap.loggedIn && sessionSnap.owner === ownerKey;
+  const [loginPending, setLoginPending] = useState(false);
   // These eight follow the latest render. The copy is a layout effect, so
   // the status effect, tick, and sign callbacks below still see this render
   // before they run. Initial values are the first render's values.
@@ -255,18 +275,46 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
     }
   }, [ownerKey, resetBannerState]);
 
+  const clearKeeperDisplay = useCallback(() => {
+    setFeeEnabled(false);
+    setFees([]);
+    setLastPass(null);
+    setPriceLimits({});
+    setNextAt(null);
+    setDue(false);
+    setKeeperMode(null);
+  }, []);
+
   useEffect(() => {
     if (!ownerKey) return;
     if (isMainnetCluster()) return;
+    if (!keeperLoggedIn) {
+      clearKeeperDisplay();
+      setStatusChecked(false);
+      markStatusResolved(false);
+      if (!enablePendingRef.current) {
+        setPhase("idle");
+        setMessage(null);
+        setBlockReason(null);
+      }
+      return;
+    }
     const epoch = statusEpochRef.current;
     let cancelled = false;
     void (async () => {
       const seenAt = enabledEpochRef.current;
       const [st, health] = await Promise.all([
-        keeperPublicStatus(ownerKey),
+        keeperStatus(ownerKey),
         keeperHealthInfo(),
       ]);
       if (cancelled || statusEpochRef.current !== epoch) return;
+      if (keeperStatusNeedsSignature(st)) {
+        clearKeeperDisplay();
+        setStatusChecked(false);
+        markStatusResolved(false);
+        setPrefsReady(true);
+        return;
+      }
       const modeFromStatus =
         st.mode === "live" || st.mode === "dry-run" ? st.mode : null;
       setKeeperMode(modeFromStatus ?? health.mode);
@@ -299,7 +347,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
     return () => {
       cancelled = true;
     };
-  }, [ownerKey]);
+  }, [ownerKey, keeperLoggedIn, clearKeeperDisplay, markStatusResolved]);
   const setEnabled = useCallback((value: boolean) => {
     if (!value && Date.now() < ignoreOffUntilRef.current) {
       return;
@@ -323,7 +371,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
         }
         if (!res.ok) {
           // Idempotent off: keeper already off → success (no scary mismatch error).
-          const st = await keeperPublicStatus(owner);
+          const st = await keeperStatus(owner);
           if (statusEpochRef.current !== epoch) return;
           setStatusChecked(true);
           if (st.enabled === false) {
@@ -345,7 +393,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
           return;
         }
         // Disable already signed once. State comes from that response.
-        // The follow-up read is public: no second wallet window.
+        // The follow-up read is silent: no second wallet window.
         enabledEpochRef.current += 1;
         actionEnabledRef.current = false;
         setEnabledState(false);
@@ -354,7 +402,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
         setPhase("idle");
         setBlockReason(null);
         setMessage(tRef.current("auto.status.off"));
-        const st = await keeperPublicStatus(owner);
+        const st = await keeperStatus(owner);
         if (statusEpochRef.current !== epoch) return;
         const patch = applyAutoBuyActionStatus(false, st);
         setStatusChecked(true);
@@ -456,6 +504,11 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
         setMessage(tRef.current("auto.needSignMessage"));
         return;
       }
+      if (!hasKeeperReadSession(cycleOwner)) {
+        const logged = await keeperLoginStatus(cycleOwner, sign);
+        if (!stillCurrent()) return;
+        if (!logged.ok) return;
+      }
       writeWeeklyBudgetUsd(amount, cycleOwner);
       const p = predcaRef.current;
       if (p.status === "error") {
@@ -522,10 +575,12 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
         cycleOwner,
       );
       if (!stillCurrent()) return;
-      const prior = await keeperPublicStatus(cycleOwner);
+      const prior = await keeperStatus(cycleOwner);
+      if (!stillCurrent()) return;
+      if (keeperStatusNeedsSignature(prior)) return;
       // Enable signs once inside keeperEnable. This read never opens a prompt.
       const readStatusAfterAction = async () => {
-        const st = await keeperPublicStatus(cycleOwner);
+        const st = await keeperStatus(cycleOwner);
         if (!stillCurrent()) return;
         const patch = applyAutoBuyActionStatus(true, st);
         setStatusChecked(true);
@@ -624,8 +679,14 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
         setMessage(tRef.current("auto.status.enablePending"));
         const started = Date.now();
         while (stillCurrent()) {
-          const st = await keeperPublicStatus(cycleOwner);
+          const st = await keeperStatus(cycleOwner);
           if (!stillCurrent()) return;
+          if (keeperStatusNeedsSignature(st)) {
+            setPhase("pending");
+            setMessage(tRef.current("auto.status.enableUnknown"));
+            enablePendingRef.current = true;
+            return;
+          }
           setStatusChecked(true);
           const verdict = resolvePendingEnable(
             st,
@@ -774,9 +835,26 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
     const seenAt = enabledEpochRef.current;
     const wallet = ownerRef.current;
     if (!wallet) return;
-    const st = await keeperPublicStatus(wallet);
+    const st = await keeperStatus(wallet);
     if (statusEpochRef.current !== epoch) return;
     if (enabledEpochRef.current !== seenAt) return;
+    if (keeperStatusNeedsSignature(st)) {
+      if (
+        enablePendingRef.current &&
+        pendingEnableStillFor(enablePendingOwnerRef.current, wallet)
+      ) {
+        setPhase("pending");
+        setMessage(tRef.current("auto.status.enableUnknown"));
+        return;
+      }
+      clearKeeperDisplay();
+      setStatusChecked(false);
+      markStatusResolved(false);
+      setPhase("idle");
+      setMessage(null);
+      setBlockReason(null);
+      return;
+    }
     setStatusChecked(true);
     if (st.ok) {
       setFeeEnabled(st.feeEnabled === true);
@@ -1009,7 +1087,7 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
     }
     setPhase("idle");
     setBlockReason(null);
-  }, [prefsReady]);
+  }, [prefsReady, clearKeeperDisplay, markStatusResolved]);
 
   useEffect(() => {
     if (!prefsReady) return;
@@ -1026,6 +1104,18 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [prefsReady, enabled, tick]);
+
+  const loginStatus = useCallback(async () => {
+    const owner = ownerRef.current;
+    const sign = signMessageRef.current;
+    if (!owner || !sign || loginPending) return;
+    setLoginPending(true);
+    try {
+      await keeperLoginStatus(owner, sign);
+    } finally {
+      setLoginPending(false);
+    }
+  }, [loginPending]);
 
   const nextLabel =
     nextAt != null ? formatWarsawWhen(nextAt, locale) : null;
@@ -1050,6 +1140,9 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       fees,
       lastPass,
       priceLimits,
+      keeperLoggedIn,
+      loginPending,
+      loginStatus,
     }),
     [
       enabled,
@@ -1070,6 +1163,9 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       fees,
       lastPass,
       priceLimits,
+      keeperLoggedIn,
+      loginPending,
+      loginStatus,
     ],
   );
 }
