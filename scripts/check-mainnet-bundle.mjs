@@ -1,19 +1,29 @@
 /**
  * Hard checks for a mainnet static export.
- * Prints pass/fail labels only. Does not print env values or bundle text.
- * A missing or unusable keeper secret prints one skip warning from the CLI
- * and does not by itself change the exit code.
+ * Prints pass/fail labels only. Does not print env values, lengths, or bundle text.
+ * Outside CI, a missing or unusable keeper secret prints one skip warning
+ * and does not by itself change the exit code. In CI that gap fails the run.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { publishesNextVersion } from "./static-export.mjs";
+import { publishesNextVersion, shouldRunMainnetBundleCheck } from "./static-export.mjs";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const PROGRAM = "4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF";
 const STATIC_ROOT = "out/_next/static";
 const EXPORT_ROOT = "out";
-const TEXT_EXT = new Set([".html", ".htm", ".js", ".mjs", ".json", ".txt", ".map"]);
+const TEXT_EXT = new Set([
+  ".html",
+  ".htm",
+  ".js",
+  ".mjs",
+  ".json",
+  ".txt",
+  ".map",
+  ".css",
+  ".svg",
+]);
 const SOLANA_RPC_HOSTS = new Set([
   "api.devnet.solana.com",
   "api.mainnet-beta.solana.com",
@@ -141,11 +151,15 @@ const KEEPER_SKIP_UNSET =
   "SKIP HELIUS_RPC_URL: secret not set; keeper secret check skipped; other checks still run.";
 const KEEPER_SKIP_SHORT =
   "SKIP HELIUS_RPC_URL: secret not usable; keeper secret check skipped; other checks still run.";
+const KEEPER_CI_UNSET =
+  "HELIUS_RPC_URL: secret not set; keeper secret check required in CI.";
+const KEEPER_CI_SHORT =
+  "HELIUS_RPC_URL: secret not usable; keeper secret check required in CI.";
 
 /**
  * CLI warning when the keeper secret cannot be searched.
  * Empty when the value is long enough to search. The text names the variable
- * only: no value, length, or fragment. checkExportSecrets stays unchanged.
+ * only: no value, length, or fragment. A short value still yields no needles.
  * @param {string | undefined} raw
  * @returns {string}
  */
@@ -153,6 +167,99 @@ export function keeperSecretSkipWarning(raw) {
   if (typeof raw !== "string" || raw.trim() === "") return KEEPER_SKIP_UNSET;
   if (!keeperNeedles(raw).url) return KEEPER_SKIP_SHORT;
   return "";
+}
+
+/**
+ * CI signal from shouldRunMainnetBundleCheck, without its cluster compare.
+ * @param {Record<string, string | undefined>} env
+ */
+function ciRequiresKeeperSecret(env) {
+  return shouldRunMainnetBundleCheck({
+    CI: env.CI,
+    CF_PAGES: env.CF_PAGES,
+    GITHUB_ACTIONS: env.GITHUB_ACTIONS,
+    NEXT_PUBLIC_CLUSTER: "mainnet",
+  });
+}
+
+/**
+ * Standard and URL-safe base64, with padding and without. No short needles.
+ * @param {string} value
+ * @returns {string[]}
+ */
+function base64Variants(value) {
+  const standard = Buffer.from(value, "utf8").toString("base64");
+  const url = Buffer.from(value, "utf8").toString("base64url");
+  const pad = (encoded) => encoded + "=".repeat((4 - (encoded.length % 4)) % 4);
+  const variants = new Set([
+    standard,
+    standard.replace(/=+$/g, ""),
+    url,
+    pad(url),
+  ]);
+  return [...variants].filter((item) => item.length >= 8);
+}
+
+/**
+ * Case-insensitive hex of the whole value. Digits and A-F only, no quantifiers.
+ * @param {string} value
+ * @returns {RegExp | null}
+ */
+function hexPattern(value) {
+  const hex = Buffer.from(value, "utf8").toString("hex");
+  if (hex.length < 16) return null;
+  let source = "";
+  for (const ch of hex) {
+    if (ch >= "0" && ch <= "9") source += ch;
+    else if (ch >= "a" && ch <= "f") source += `[${ch}${ch.toUpperCase()}]`;
+    else return null;
+  }
+  return new RegExp(source);
+}
+
+/**
+ * Decode well-formed \\uXXXX and %XX sequences. A lone % or a short/invalid
+ * sequence is left in place and does not throw.
+ * @param {string} text
+ */
+function decodeObfuscated(text) {
+  let current = text;
+  for (let pass = 0; pass < 4; pass += 1) {
+    const next = current
+      .replace(/\\u([0-9A-Fa-f]{4})/g, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+      .replace(/%([0-9A-Fa-f]{2})/g, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+    if (next === current) return current;
+    current = next;
+  }
+  return current;
+}
+
+/**
+ * @param {string} text
+ * @param {string[]} variants
+ * @param {RegExp | null} hex
+ */
+function encodedIn(text, variants, hex) {
+  for (const variant of variants) {
+    if (variant && text.includes(variant)) return true;
+  }
+  return Boolean(hex && text.length >= 16 && hex.test(text));
+}
+
+/**
+ * Plain text, generated base64/hex forms, or the same forms after \\uXXXX
+ * and percent decoding. Decoding does not throw on a broken sequence.
+ * @param {string} text
+ * @param {string} secret
+ * @param {string[]} variants
+ * @param {RegExp | null} hex
+ */
+function textHasSecret(text, secret, variants, hex) {
+  if (!secret) return false;
+  if (text.includes(secret) || encodedIn(text, variants, hex)) return true;
+  const decoded = decodeObfuscated(text);
+  if (decoded === text) return false;
+  return decoded.includes(secret) || encodedIn(decoded, variants, hex);
 }
 
 /**
@@ -166,15 +273,31 @@ export function checkExportSecrets(root, env = {}) {
   const failures = [];
   const keeper = keeperNeedles(env.HELIUS_RPC_URL ?? "");
   if (keeper.url) {
+    const urlVariants = base64Variants(keeper.url);
+    const urlHex = hexPattern(keeper.url);
+    const keyVariants = keeper.key ? base64Variants(keeper.key) : [];
+    const keyHex = keeper.key ? hexPattern(keeper.key) : null;
     const files = [];
     walkText(root, files);
     for (const file of files) {
-      const text = readFileSync(file, "utf8");
-      const name = relName(root, file);
-      if (text.includes(keeper.url)) failures.push(`${name} contains HELIUS_RPC_URL`);
-      if (keeper.key && text.includes(keeper.key)) {
-        failures.push(`${name} contains HELIUS_RPC_URL key`);
+      let text = "";
+      try {
+        text = readFileSync(file, "utf8");
+      } catch {
+        continue;
       }
+      const name = relName(root, file);
+      let urlHit = false;
+      let keyHit = false;
+      try {
+        urlHit = textHasSecret(text, keeper.url, urlVariants, urlHex);
+        keyHit = Boolean(keeper.key) && textHasSecret(text, keeper.key, keyVariants, keyHex);
+      } catch {
+        // Invalid encodings must not abort the scan or echo file text.
+        continue;
+      }
+      if (urlHit) failures.push(`${name} contains HELIUS_RPC_URL`);
+      if (keyHit) failures.push(`${name} contains HELIUS_RPC_URL key`);
     }
   }
 
@@ -248,6 +371,9 @@ function mainnetClientFailures(root) {
 
 function main() {
   const warning = keeperSecretSkipWarning(process.env.HELIUS_RPC_URL);
+  if (warning && ciRequiresKeeperSecret(process.env)) {
+    fail([warning === KEEPER_SKIP_SHORT ? KEEPER_CI_SHORT : KEEPER_CI_UNSET]);
+  }
   if (warning) console.warn(warning);
   const client = mainnetClientFailures(STATIC_ROOT);
   if (client.missing) fail(client.failures);
