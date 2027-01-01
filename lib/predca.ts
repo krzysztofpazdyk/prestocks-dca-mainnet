@@ -94,7 +94,9 @@ export const HELIUS_DEVNET_RPC = "https://devnet.helius-rpc.com";
 
 /**
  * Resolve RPC endpoint.
- * Prefer NEXT_PUBLIC_RPC_URL; production/Pages never falls back to localnet.
+ * Prefer NEXT_PUBLIC_RPC_URL, then NEXT_PUBLIC_SOLANA_RPC.
+ * Do not read HELIUS_RPC_URL. The keeper endpoint is not a frontend fallback.
+ * Production/Pages never falls back to localnet.
  * Local `next dev` may use 127.0.0.1:8899 when no env is set.
  */
 export function rpcUrl(

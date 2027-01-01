@@ -7,6 +7,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const HEADERS = `/*
+  ! Server
+  ! X-Powered-By
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
@@ -20,6 +22,8 @@ test("public/_headers is the file the export writes to out/_headers", () => {
   assert.equal(file, HEADERS);
   assert.match(file, /^\/\*\n/);
   for (const line of [
+    "! Server",
+    "! X-Powered-By",
     "Strict-Transport-Security: max-age=31536000; includeSubDomains",
     "X-Content-Type-Options: nosniff",
     "Referrer-Policy: no-referrer",
