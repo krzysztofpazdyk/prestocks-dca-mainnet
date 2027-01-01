@@ -477,11 +477,13 @@ test("budget labels stay, and deposits, exclusions, and admin use their own copy
   assert.match(panelSrc.slice(listAt), /sendOwnerIxs\(\[ix\], "admin"\)/);
 
   const readme = read("../README.md");
-  assert.match(
-    readme,
-    /wraca do harmonogramu raz dziennie po `end_beta` \(`FULL_MIN_INTERVAL` = 86_400\)/,
+  assert.ok(
+    readme.includes(
+      "Automated weekly dollar-cost averaging (DCA) into tokenized pre-IPO stocks on **Solana Mainnet**.",
+    ),
   );
   assert.doesNotMatch(readme, /harmonogramu 7 dni/);
-  assert.match(readme, /PreStocks Weekly DCA/);
-  assert.match(readme, /noir3\.predca_weekly_budget_usd/);
+  assert.match(readme, /^# PreDCA$/m);
+  assert.ok(readme.includes("PDA flag controls beta limits and cadence directly from RPC"));
+  assert.ok(readme.includes("ProgramConfig"));
 });

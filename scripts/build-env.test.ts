@@ -115,19 +115,40 @@ test("pages workflow builds mainnet on dispatch and still deploys", () => {
     assert.match(requireStep, new RegExp(`missing secret ${name}`));
   }
 
+  assert.doesNotMatch(pages, /until mainnet/);
+  assert.doesNotMatch(requireStep, /HELIUS_RPC_URL/);
+
+  const writeStart = pages.indexOf("name: Write runtime config.json");
+  const checkStart = pages.indexOf("name: Check export paths");
   const acceptStart = pages.indexOf("name: Acceptance checks");
-  assert.ok(acceptStart > buildStart);
-  const buildStep = pages.slice(buildStart, acceptStart);
+  const uploadStart = pages.indexOf("name: Upload Pages artifact");
+  assert.ok(writeStart > buildStart);
+  assert.ok(checkStart > writeStart);
+  assert.ok(acceptStart > checkStart && uploadStart > acceptStart);
+
+  const buildStep = pages.slice(buildStart, writeStart);
   assert.match(
     buildStep,
     /NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY:\s*\$\{\{\s*secrets\.NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY\s*\}\}/,
   );
-  assert.doesNotMatch(pages, /until mainnet/);
+  assert.doesNotMatch(buildStep, /HELIUS_RPC_URL/);
 
-  const checkStart = pages.indexOf("name: Check export paths");
-  const uploadStart = pages.indexOf("name: Upload Pages artifact");
-  assert.ok(checkStart > acceptStart && uploadStart > checkStart);
-  const checkStep = pages.slice(checkStart, uploadStart);
+  const writeStep = pages.slice(writeStart, checkStart);
+  assert.match(writeStep, /out\/config\.json/);
+  assert.doesNotMatch(writeStep, /HELIUS_RPC_URL/);
+
+  const checkStep = pages.slice(checkStart, acceptStart);
   assert.match(checkStep, /\/prestocks-dca-mainnet\/_next\//);
   assert.match(checkStep, /prestocks-dca-noir3/);
+  assert.match(checkStep, /out\/config\.json/);
+  assert.doesNotMatch(checkStep, /HELIUS_RPC_URL/);
+
+  const acceptStep = pages.slice(acceptStart, uploadStart);
+  assert.match(acceptStep, /node scripts\/check-mainnet-bundle\.mjs/);
+  assert.match(
+    acceptStep,
+    /HELIUS_RPC_URL:\s*\$\{\{\s*secrets\.HELIUS_RPC_URL\s*\}\}/,
+  );
+  assert.equal((pages.match(/secrets\.HELIUS_RPC_URL/g) ?? []).length, 1);
+  assert.doesNotMatch(pages.slice(uploadStart), /HELIUS_RPC_URL/);
 });

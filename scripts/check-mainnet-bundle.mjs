@@ -1,6 +1,8 @@
 /**
  * Hard checks for a mainnet static export.
  * Prints pass/fail labels only. Does not print env values or bundle text.
+ * A missing or unusable keeper secret prints one skip warning from the CLI
+ * and does not by itself change the exit code.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
@@ -135,6 +137,24 @@ export function configJsonProblems(raw) {
   return problems;
 }
 
+const KEEPER_SKIP_UNSET =
+  "SKIP HELIUS_RPC_URL: secret not set; keeper secret check skipped; other checks still run.";
+const KEEPER_SKIP_SHORT =
+  "SKIP HELIUS_RPC_URL: secret not usable; keeper secret check skipped; other checks still run.";
+
+/**
+ * CLI warning when the keeper secret cannot be searched.
+ * Empty when the value is long enough to search. The text names the variable
+ * only: no value, length, or fragment. checkExportSecrets stays unchanged.
+ * @param {string | undefined} raw
+ * @returns {string}
+ */
+export function keeperSecretSkipWarning(raw) {
+  if (typeof raw !== "string" || raw.trim() === "") return KEEPER_SKIP_UNSET;
+  if (!keeperNeedles(raw).url) return KEEPER_SKIP_SHORT;
+  return "";
+}
+
 /**
  * Keeper URL, exported config.json, and window.next version.
  * Messages name files and variables only.
@@ -227,6 +247,8 @@ function mainnetClientFailures(root) {
 }
 
 function main() {
+  const warning = keeperSecretSkipWarning(process.env.HELIUS_RPC_URL);
+  if (warning) console.warn(warning);
   const client = mainnetClientFailures(STATIC_ROOT);
   if (client.missing) fail(client.failures);
   const failures = [

@@ -3,19 +3,25 @@
  * Synthetic keeper material only. Assertions must not print a real key.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { APP_VERSION } from "../lib/app-version";
 import { rpcUrl, PUBLIC_DEVNET_RPC } from "../lib/predca";
 import { LOCAL_RPC, resolveSolanaRpcUrl } from "../lib/solana-rpc.mjs";
 import {
   checkExportSecrets,
   configJsonProblems,
+  keeperSecretSkipWarning,
 } from "./check-mainnet-bundle.mjs";
 import {
+  nextBuildEnv,
   publishesNextVersion,
+  runStaticExport,
+  shouldRunMainnetBundleCheck,
   stripNextVersionInTree,
   stripNextVersionSource,
 } from "./static-export.mjs";
@@ -280,6 +286,314 @@ test("version rewrite keeps appDir and the export check sees a leftover version"
     new Function(readFileSync(client, "utf8"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const SKIP_UNSET =
+  "SKIP HELIUS_RPC_URL: secret not set; keeper secret check skipped; other checks still run.";
+const SKIP_SHORT =
+  "SKIP HELIUS_RPC_URL: secret not usable; keeper secret check skipped; other checks still run.";
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const PROGRAM = "4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF";
+const CHECK_CLI = fileURLToPath(new URL("./check-mainnet-bundle.mjs", import.meta.url));
+const SHORT_SECRET = "k9x2m4q7";
+
+function cleanBundle(): string {
+  return [
+    'NEXT_PUBLIC_CLUSTER:"mainnet"',
+    "solana:mainnet",
+    USDC,
+    PROGRAM,
+    "6.0.6",
+    "window.next={appDir:!0}",
+  ].join(";");
+}
+
+function writeCleanExport(dir: string): string {
+  const root = join(dir, "out");
+  mkdirSync(join(root, "_next", "static"), { recursive: true });
+  writeFileSync(join(root, "_next", "static", "app.js"), `${cleanBundle()}\n`);
+  writeFileSync(
+    join(root, "config.json"),
+    `${JSON.stringify({
+      dcaApiUrl: "https://api.predca.app",
+      keeperUrl: "https://api.predca.app/keeper",
+      updatedAt: "",
+    })}\n`,
+  );
+  return root;
+}
+
+function runCheckCli(dir: string, helius?: string) {
+  const env: Record<string, string | undefined> = { PATH: process.env.PATH };
+  if (helius !== undefined) env.HELIUS_RPC_URL = helius;
+  return spawnSync(process.execPath, [CHECK_CLI], {
+    cwd: dir,
+    env: env as NodeJS.ProcessEnv,
+    encoding: "utf8",
+  });
+}
+
+function outputHasSecret(stdout: string | null | undefined, stderr: string | null | undefined): boolean {
+  const blob = `${stdout ?? ""}\n${stderr ?? ""}`;
+  return blob.includes(KEEPER_KEY) || blob.includes(KEEPER_URL) || blob.includes(SHORT_SECRET);
+}
+
+test("keeper skip warning names the variable and checkExportSecrets stays quiet", () => {
+  assert.equal(keeperSecretSkipWarning(undefined), SKIP_UNSET);
+  assert.equal(keeperSecretSkipWarning(""), SKIP_UNSET);
+  assert.equal(keeperSecretSkipWarning(" \n\t"), SKIP_UNSET);
+  assert.equal(keeperSecretSkipWarning(SHORT_SECRET), SKIP_SHORT);
+  assert.equal(SKIP_SHORT.includes(SHORT_SECRET), false);
+  assert.equal(keeperSecretSkipWarning(KEEPER_URL), "");
+  assert.equal(keeperSecretSkipWarning(`  ${KEEPER_URL}  `), "");
+  assert.equal(SKIP_UNSET.includes(KEEPER_KEY), false);
+  assert.equal(SKIP_SHORT.includes(KEEPER_KEY), false);
+
+  const dir = mkdtempSync(join(tmpdir(), "predca-quiet-"));
+  try {
+    writeFileSync(join(dir, "leak.js"), `${KEEPER_URL}\n`);
+    assert.deepEqual(checkExportSecrets(dir, {}), []);
+    assert.deepEqual(checkExportSecrets(dir, { HELIUS_RPC_URL: "" }), []);
+    assert.deepEqual(checkExportSecrets(dir, { HELIUS_RPC_URL: "   " }), []);
+    assert.deepEqual(checkExportSecrets(dir, { HELIUS_RPC_URL: SHORT_SECRET }), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bundle checker CLI warns without a secret and still fails other export errors", () => {
+  const clean = mkdtempSync(join(tmpdir(), "predca-cli-clean-"));
+  const leakedJs = mkdtempSync(join(tmpdir(), "predca-cli-js-"));
+  const leakedCfg = mkdtempSync(join(tmpdir(), "predca-cli-cfg-"));
+  const broken = mkdtempSync(join(tmpdir(), "predca-cli-bad-"));
+  try {
+    writeCleanExport(clean);
+    const withSecret = runCheckCli(clean, KEEPER_URL);
+    assert.equal(withSecret.status, 0);
+    assert.equal(outputHasSecret(withSecret.stdout, withSecret.stderr), false);
+    assert.equal(`${withSecret.stdout}${withSecret.stderr}`.includes(SKIP_UNSET), false);
+
+    const missing = runCheckCli(clean);
+    assert.equal(missing.status, 0);
+    assert.equal(`${missing.stdout}\n${missing.stderr}`.includes(SKIP_UNSET), true);
+    assert.equal(outputHasSecret(missing.stdout, missing.stderr), false);
+
+    const empty = runCheckCli(clean, "");
+    assert.equal(empty.status, 0);
+    assert.equal(`${empty.stdout}\n${empty.stderr}`.includes(SKIP_UNSET), true);
+    assert.equal(outputHasSecret(empty.stdout, empty.stderr), false);
+
+    const blank = runCheckCli(clean, " \t");
+    assert.equal(blank.status, 0);
+    assert.equal(`${blank.stdout}\n${blank.stderr}`.includes(SKIP_UNSET), true);
+
+    const short = runCheckCli(clean, SHORT_SECRET);
+    assert.equal(short.status, 0);
+    assert.equal(`${short.stdout}\n${short.stderr}`.includes(SKIP_SHORT), true);
+    assert.equal(outputHasSecret(short.stdout, short.stderr), false);
+
+    const jsRoot = writeCleanExport(leakedJs);
+    writeFileSync(join(jsRoot, "_next", "static", "leak.js"), `const endpoint=${JSON.stringify(KEEPER_URL)};\n`);
+    const jsLeak = runCheckCli(leakedJs, KEEPER_URL);
+    assert.notEqual(jsLeak.status, 0);
+    assert.equal(outputHasSecret(jsLeak.stdout, jsLeak.stderr), false);
+    assert.equal(/contains HELIUS_RPC_URL/.test(`${jsLeak.stdout}\n${jsLeak.stderr}`), true);
+
+    const cfgRoot = writeCleanExport(leakedCfg);
+    writeFileSync(
+      join(cfgRoot, "config.json"),
+      `${JSON.stringify({ dcaApiUrl: KEEPER_URL, keeperUrl: "https://api.predca.app/keeper", updatedAt: "" })}\n`,
+    );
+    const cfgLeak = runCheckCli(leakedCfg, KEEPER_URL);
+    assert.notEqual(cfgLeak.status, 0);
+    assert.equal(outputHasSecret(cfgLeak.stdout, cfgLeak.stderr), false);
+    assert.equal(/config\.json/.test(`${cfgLeak.stdout}\n${cfgLeak.stderr}`), true);
+
+    const badRoot = writeCleanExport(broken);
+    writeFileSync(join(badRoot, "_next", "static", "app.js"), `${cleanBundle().replace("6.0.6", "0.0.0")}\n`);
+    const other = runCheckCli(broken);
+    assert.notEqual(other.status, 0);
+    assert.equal(`${other.stdout}\n${other.stderr}`.includes(SKIP_UNSET), true);
+    assert.equal(/APP_VERSION 6\.0\.6 missing/.test(`${other.stdout}\n${other.stderr}`), true);
+    assert.equal(outputHasSecret(other.stdout, other.stderr), false);
+  } finally {
+    rmSync(clean, { recursive: true, force: true });
+    rmSync(leakedJs, { recursive: true, force: true });
+    rmSync(leakedCfg, { recursive: true, force: true });
+    rmSync(broken, { recursive: true, force: true });
+  }
+});
+
+type ExportEnv = Record<string, string | undefined>;
+type ExportSpawn = (
+  command: string,
+  args: string[],
+  options: { stdio: string; env: ExportEnv; shell: boolean },
+) => { status: number | null };
+
+function runExportProbe(
+  env: ExportEnv,
+  spawn: ExportSpawn,
+  present: Set<string>,
+  calls: string[],
+) {
+  return runStaticExport({
+    env,
+    existsSync: (path: string) => present.has(path),
+    renameSync: (from: string, to: string) => {
+      present.delete(from);
+      present.add(to);
+    },
+    rmSync: (path: string) => {
+      calls.push(`rm ${path}`);
+      present.delete(path);
+    },
+    writeFileSync: (path: string) => {
+      calls.push(`write ${path}`);
+    },
+    stripNextVersionInTree: (root: string) => {
+      calls.push(`strip ${root}`);
+      return 0;
+    },
+    spawn: (command: string, args: string[], options: { stdio: string; env: ExportEnv; shell: boolean }) => {
+      const check = args[0]?.includes("check-mainnet-bundle.mjs") === true;
+      calls.push(check ? "spawn check" : "spawn next");
+      return spawn(command, args, options);
+    },
+  });
+}
+
+test("CI mainnet export runs Next, strips the version, then checks", () => {
+  const calls: string[] = [];
+  const present = new Set(["app/api", "out"]);
+  const status = runExportProbe(
+    {
+      CI: "true",
+      NEXT_PUBLIC_CLUSTER: " Mainnet ",
+      HELIUS_RPC_URL: KEEPER_URL,
+      PATH: "/bin",
+    },
+    (command, args, options) => {
+      const check = args[0]?.includes("check-mainnet-bundle.mjs") === true;
+      assert.equal(options.shell, false);
+      assert.equal(options.stdio, "inherit");
+      if (!check) {
+        assert.equal(command, "npx");
+        assert.deepEqual(args, ["next", "build", "--webpack"]);
+        assert.equal(Object.prototype.hasOwnProperty.call(options.env, "HELIUS_RPC_URL"), false);
+        assert.equal(options.env.PATH, "/bin");
+        assert.equal(options.env.CI, "true");
+        assert.equal(options.env.NEXT_PUBLIC_CLUSTER, " Mainnet ");
+      } else {
+        assert.equal(command, process.execPath);
+        assert.equal(args.length, 1);
+        assert.equal(args[0]?.endsWith("check-mainnet-bundle.mjs"), true);
+        assert.equal(options.env.HELIUS_RPC_URL === KEEPER_URL, true);
+      }
+      return { status: 0 };
+    },
+    present,
+    calls,
+  );
+  assert.equal(status, 0);
+  assert.deepEqual(calls, [
+    "spawn next",
+    "write out/.nojekyll",
+    "strip out",
+    "spawn check",
+  ]);
+  assert.equal(present.has("app/api"), true);
+  assert.equal(present.has("app/_api_export_stash"), false);
+
+  const parent = {
+    CI: "true",
+    HELIUS_RPC_URL: KEEPER_URL,
+    NEXT_PUBLIC_CLUSTER: "mainnet",
+  };
+  const copied = nextBuildEnv(parent);
+  assert.equal(Object.prototype.hasOwnProperty.call(copied, "HELIUS_RPC_URL"), false);
+  assert.equal(copied.CI, "true");
+  assert.equal(copied.NEXT_PUBLIC_CLUSTER, "mainnet");
+  assert.equal(parent.HELIUS_RPC_URL === KEEPER_URL, true);
+});
+
+test("a failed build skips the bundle check and a check failure fails the build", () => {
+  const failedCalls: string[] = [];
+  const failedPresent = new Set(["app/api", "out", ".next/types/app/api"]);
+  const failed = runExportProbe(
+    { CI: "true", NEXT_PUBLIC_CLUSTER: "mainnet", HELIUS_RPC_URL: KEEPER_URL },
+    () => ({ status: 2 }),
+    failedPresent,
+    failedCalls,
+  );
+  assert.equal(failed, 2);
+  assert.deepEqual(
+    failedCalls.filter((line) => line.startsWith("spawn") || line.startsWith("strip") || line.startsWith("write")),
+    ["spawn next"],
+  );
+  assert.equal(failedPresent.has("app/api"), true);
+  assert.equal(failedPresent.has(".next/types/app/api"), false);
+
+  const checkCalls: string[] = [];
+  const checkPresent = new Set(["app/api", "out"]);
+  const checkFailed = runExportProbe(
+    { CI: "true", NEXT_PUBLIC_CLUSTER: "mainnet", HELIUS_RPC_URL: KEEPER_URL },
+    (_command, args) => ({ status: args[0]?.includes("check-mainnet-bundle.mjs") ? 5 : 0 }),
+    checkPresent,
+    checkCalls,
+  );
+  assert.equal(checkFailed, 5);
+  assert.deepEqual(checkCalls, [
+    "spawn next",
+    "write out/.nojekyll",
+    "strip out",
+    "spawn check",
+  ]);
+
+  const signalCalls: string[] = [];
+  const signalStatus = runExportProbe(
+    { CI: "true", NEXT_PUBLIC_CLUSTER: "mainnet" },
+    () => ({ status: null }),
+    new Set(["app/api", "out"]),
+    signalCalls,
+  );
+  assert.equal(signalStatus, 1);
+  assert.deepEqual(signalCalls, ["spawn next"]);
+});
+
+test("devnet and local builds do not run the mainnet bundle check", () => {
+  for (const env of [
+    { CI: "true", NEXT_PUBLIC_CLUSTER: "devnet" },
+    { CI: "true", NEXT_PUBLIC_CLUSTER: " Mainnet-beta " },
+    { NEXT_PUBLIC_CLUSTER: "mainnet" },
+    { CI: "", NEXT_PUBLIC_CLUSTER: "mainnet" },
+    { CI: "false", NEXT_PUBLIC_CLUSTER: "mainnet" },
+    { CI: "0", NEXT_PUBLIC_CLUSTER: "mainnet" },
+    { CI: "false", CF_PAGES: "0", GITHUB_ACTIONS: "false", NEXT_PUBLIC_CLUSTER: "mainnet" },
+  ]) {
+    assert.equal(shouldRunMainnetBundleCheck(env), false, JSON.stringify(env));
+  }
+  for (const env of [
+    { CI: "true", NEXT_PUBLIC_CLUSTER: "mainnet" },
+    { CI: "1", NEXT_PUBLIC_CLUSTER: " Mainnet " },
+    { CI: "false", CF_PAGES: "1", NEXT_PUBLIC_CLUSTER: "mainnet" },
+    { GITHUB_ACTIONS: "true", NEXT_PUBLIC_CLUSTER: "mainnet" },
+    { CI: "0", GITHUB_ACTIONS: "true", NEXT_PUBLIC_CLUSTER: "MAINNET" },
+  ]) {
+    assert.equal(shouldRunMainnetBundleCheck(env), true, JSON.stringify(env));
+  }
+
+  for (const env of [
+    { CI: "true", NEXT_PUBLIC_CLUSTER: "devnet", HELIUS_RPC_URL: KEEPER_URL },
+    { NEXT_PUBLIC_CLUSTER: "mainnet", HELIUS_RPC_URL: KEEPER_URL },
+    { CI: "false", NEXT_PUBLIC_CLUSTER: "mainnet" },
+    { CI: "0", NEXT_PUBLIC_CLUSTER: "mainnet" },
+  ]) {
+    const calls: string[] = [];
+    const status = runExportProbe(env, () => ({ status: 0 }), new Set(["app/api", "out"]), calls);
+    assert.equal(status, 0);
+    assert.deepEqual(calls, ["spawn next", "write out/.nojekyll", "strip out"]);
   }
 });
 
