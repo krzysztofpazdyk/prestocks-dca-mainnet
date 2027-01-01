@@ -24,7 +24,7 @@ export function Nav() {
         <Link href="/" className="flex min-w-0 items-center gap-2">
           <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-[#2dd4bf] shadow-[0_0_10px_#2dd4bf]" />
           <span className="truncate text-sm font-semibold tracking-widest text-[#e8eef5] uppercase">
-            PreStocks<span className="text-[#a78bfa]">·</span>DCA
+            Pre<span className="text-[#a78bfa]">·</span>DCA
           </span>
         </Link>
         <div className="shrink-0">

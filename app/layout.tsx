@@ -22,8 +22,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "PreStocks·DCA",
-  description: "PreStocks·DCA",
+  title: "Pre·DCA",
+  description: "Pre·DCA",
 };
 
 export default function RootLayout({
