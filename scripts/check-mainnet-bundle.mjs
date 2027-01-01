@@ -2,12 +2,33 @@
  * Hard checks for a mainnet static export.
  * Prints pass/fail labels only. Does not print env values or bundle text.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { extname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { publishesNextVersion } from "./static-export.mjs";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const PROGRAM = "4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF";
-const ROOT = "out/_next/static";
+const STATIC_ROOT = "out/_next/static";
+const EXPORT_ROOT = "out";
+const TEXT_EXT = new Set([".html", ".htm", ".js", ".mjs", ".json", ".txt", ".map"]);
+const SOLANA_RPC_HOSTS = new Set([
+  "api.devnet.solana.com",
+  "api.mainnet-beta.solana.com",
+  "api.mainnet.solana.com",
+  "api.testnet.solana.com",
+]);
+const RPC_KEY = /^(rpc|rpcUrl|rpc_url|solanaRpc|solana_rpc|HELIUS_RPC_URL|NEXT_PUBLIC_RPC_URL|NEXT_PUBLIC_SOLANA_RPC)$/i;
+
+function invokedDirectly() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
 
 function walk(dir) {
   const out = [];
@@ -19,56 +40,201 @@ function walk(dir) {
   return out;
 }
 
+function walkText(dir, out) {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (name === "node_modules" || name === ".git") continue;
+    const path = join(dir, name);
+    const info = statSync(path);
+    if (info.isDirectory()) walkText(path, out);
+    else if (TEXT_EXT.has(extname(name).toLowerCase())) out.push(path);
+  }
+}
+
+function relName(root, file) {
+  return relative(root, file).split("\\").join("/");
+}
+
 function fail(messages) {
   for (const message of messages) console.error(`FAIL ${message}`);
   process.exit(1);
 }
 
-let files;
-try {
-  files = walk(ROOT);
-} catch {
-  fail([`missing client bundle ${ROOT}`]);
-}
-if (files.length === 0) fail(["no client js under " + ROOT]);
-
-const text = files.map((file) => readFileSync(file, "utf8")).join("\n");
-const failures = [];
-
-function inlined(key, value) {
-  const quoted = JSON.stringify(value);
-  return (
-    text.includes(`${key}:${quoted}`) ||
-    text.includes(`${key}: ${quoted}`) ||
-    text.includes(`${key}:'${value}'`) ||
-    text.includes(`${key}: '${value}'`)
-  );
+/**
+ * A short needle matches unrelated bundle text. Search the full URL when it
+ * is long enough, and search the api-key only when it is a real token.
+ * @param {string} keeperUrl
+ */
+export function keeperNeedles(keeperUrl) {
+  const url = keeperUrl.trim();
+  if (url.length < 12) return { url: "", key: "" };
+  let key = "";
+  try {
+    const parsed = new URL(url);
+    const raw = parsed.searchParams.get("api-key") || parsed.searchParams.get("apiKey") || "";
+    if (/^[A-Za-z0-9_-]{8,}$/.test(raw)) key = raw;
+  } catch {
+    key = "";
+  }
+  return { url, key };
 }
 
-if (!inlined("NEXT_PUBLIC_CLUSTER", "mainnet")) {
-  failures.push("NEXT_PUBLIC_CLUSTER is not inlined to mainnet");
-}
-if (!text.includes("solana:mainnet")) {
-  failures.push("Privy chain solana:mainnet missing from the client bundle");
-}
-if (!text.includes(USDC)) {
-  failures.push("usdc mint missing from the client bundle");
-}
-if (!text.includes(PROGRAM)) {
-  failures.push("mainnet program id missing from the client bundle");
-}
-if (!text.includes("6.0.6")) {
-  failures.push("APP_VERSION 6.0.6 missing from the client bundle");
-}
-// The header no longer shows a MAINNET badge. Cluster is still inlined above.
-// Audited bug: a default like `e=r.env`. Skip library checks (`!==r.env`,
-// `$.env[key]`), the webpack polyfill `a.env={}`, and `environment`.
-if (/process\.env(?![\w.[])/.test(text)) {
-  failures.push("client bundle reads the process.env object");
-}
-if (/(?<![=!<>])=\s*[A-Za-z_$][\w$]*\.env(?![\w.[])/.test(text)) {
-  failures.push("client bundle reads a dynamic env object");
+function isHeliusHost(hostname) {
+  const host = hostname.toLowerCase();
+  return host === "helius-rpc.com" || host.endsWith(".helius-rpc.com");
 }
 
-if (failures.length) fail(failures);
-console.log(`ok mainnet client bundle (${files.length} js files)`);
+function isRpcUrl(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (isHeliusHost(parsed.hostname)) return true;
+    return SOLANA_RPC_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return /helius-rpc\.com/i.test(trimmed);
+  }
+}
+
+function walkJson(value, visit) {
+  if (Array.isArray(value)) {
+    for (const item of value) walkJson(item, visit);
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) {
+      visit(key, child);
+      walkJson(child, visit);
+    }
+  }
+}
+
+/**
+ * @param {string} raw
+ * @returns {string[]}
+ */
+export function configJsonProblems(raw) {
+  let rpc = /helius-rpc\.com/i.test(raw);
+  let heliusKey = /api-key=[A-Za-z0-9_-]{8,}/i.test(raw);
+  try {
+    const parsed = JSON.parse(raw);
+    walkJson(parsed, (key, child) => {
+      if (typeof child === "string" && isRpcUrl(child)) rpc = true;
+      if (RPC_KEY.test(key) && typeof child === "string" && child.trim()) rpc = true;
+      if (/helius/i.test(key) && typeof child === "string" && child.trim().length >= 8) {
+        heliusKey = true;
+      }
+    });
+  } catch {
+    // Raw text above still flags a URL or key when the file is not JSON.
+  }
+  const problems = [];
+  if (rpc) problems.push("config.json contains an RPC URL");
+  if (heliusKey) problems.push("config.json contains a Helius key");
+  return problems;
+}
+
+/**
+ * Keeper URL, exported config.json, and window.next version.
+ * Messages name files and variables only.
+ * @param {string} root
+ * @param {Record<string, string | undefined>} env
+ * @returns {string[]}
+ */
+export function checkExportSecrets(root, env = {}) {
+  const failures = [];
+  const keeper = keeperNeedles(env.HELIUS_RPC_URL ?? "");
+  if (keeper.url) {
+    const files = [];
+    walkText(root, files);
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      const name = relName(root, file);
+      if (text.includes(keeper.url)) failures.push(`${name} contains HELIUS_RPC_URL`);
+      if (keeper.key && text.includes(keeper.key)) {
+        failures.push(`${name} contains HELIUS_RPC_URL key`);
+      }
+    }
+  }
+
+  const configPath = join(root, "config.json");
+  if (existsSync(configPath)) {
+    failures.push(...configJsonProblems(readFileSync(configPath, "utf8")));
+  }
+
+  const jsFiles = [];
+  walkText(root, jsFiles);
+  for (const file of jsFiles) {
+    if (extname(file) !== ".js" && extname(file) !== ".mjs") continue;
+    const text = readFileSync(file, "utf8");
+    if (publishesNextVersion(text)) {
+      failures.push(`${relName(root, file)} publishes the Next.js version through window.next`);
+    }
+  }
+  return failures;
+}
+
+function mainnetClientFailures(root) {
+  let files;
+  try {
+    files = walk(root);
+  } catch {
+    return { files: 0, failures: [`missing client bundle ${root}`], missing: true };
+  }
+  if (files.length === 0) {
+    return { files: 0, failures: ["no client js under " + root], missing: true };
+  }
+
+  const text = files.map((file) => readFileSync(file, "utf8")).join("\n");
+  const failures = [];
+
+  function inlined(key, value) {
+    const quoted = JSON.stringify(value);
+    return (
+      text.includes(`${key}:${quoted}`) ||
+      text.includes(`${key}: ${quoted}`) ||
+      text.includes(`${key}:'${value}'`) ||
+      text.includes(`${key}: '${value}'`)
+    );
+  }
+
+  if (!inlined("NEXT_PUBLIC_CLUSTER", "mainnet")) {
+    failures.push("NEXT_PUBLIC_CLUSTER is not inlined to mainnet");
+  }
+  if (!text.includes("solana:mainnet")) {
+    failures.push("Privy chain solana:mainnet missing from the client bundle");
+  }
+  if (!text.includes(USDC)) {
+    failures.push("usdc mint missing from the client bundle");
+  }
+  if (!text.includes(PROGRAM)) {
+    failures.push("mainnet program id missing from the client bundle");
+  }
+  if (!text.includes("6.0.6")) {
+    failures.push("APP_VERSION 6.0.6 missing from the client bundle");
+  }
+  // The header no longer shows a MAINNET badge. Cluster is still inlined above.
+  // Audited bug: a default like `e=r.env`. Skip library checks (`!==r.env`,
+  // `$.env[key]`), the webpack polyfill `a.env={}`, and `environment`.
+  if (/process\.env(?![\w.[])/.test(text)) {
+    failures.push("client bundle reads the process.env object");
+  }
+  if (/(?<![=!<>])=\s*[A-Za-z_$][\w$]*\.env(?![\w.[])/.test(text)) {
+    failures.push("client bundle reads a dynamic env object");
+  }
+  return { files: files.length, failures, missing: false };
+}
+
+function main() {
+  const client = mainnetClientFailures(STATIC_ROOT);
+  if (client.missing) fail(client.failures);
+  const failures = [
+    ...client.failures,
+    ...checkExportSecrets(EXPORT_ROOT, process.env),
+  ];
+  if (failures.length) fail(failures);
+  console.log(`ok mainnet client bundle (${client.files} js files)`);
+}
+
+if (invokedDirectly()) main();

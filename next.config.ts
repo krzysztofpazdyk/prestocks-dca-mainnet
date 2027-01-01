@@ -26,6 +26,7 @@ const rooted = basePath
 
 const nextConfig: NextConfig = {
   ...(!isDev ? { output: "export" as const } : {}),
+  poweredByHeader: false,
   images: { unoptimized: true },
   ...rooted,
   trailingSlash: true,
