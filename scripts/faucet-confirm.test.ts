@@ -610,7 +610,7 @@ describe("faucet confirm", { concurrency: false }, () => {
     assert.doesNotMatch(claim, /90_000/);
 
     const layout = readFileSync(new URL("../app/layout.tsx", import.meta.url), "utf8");
-    assert.match(layout, /title: "PreStocks·DCA"/);
+    assert.match(layout, /title: "Pre·DCA"/);
     assert.doesNotMatch(layout, /title: "PreStocks DCA · noir 3\.0"/);
 
     const overview = readFileSync(

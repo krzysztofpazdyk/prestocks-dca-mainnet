@@ -226,7 +226,7 @@ function buildQuestions(
     questions[qid] = {
       type: "score",
       instructions:
-        `Score how suitable \`${p.name}\` (mint ${p.mint}) is as a weekly PreStocks DCA allocation ` +
+        `Score how suitable \`${p.name}\` (mint ${p.mint}) is as a weekly PreDCA allocation ` +
         `this week. Premium_pct=${premiumPrompt(p.premium_pct)} (negative=discount). near_ipo=` +
         `${p.near_ipo ? "yes" : "no"}. ipo_completed=` +
         `${p.ipo_completed ? "yes" : "no"}. has_deadline=` +

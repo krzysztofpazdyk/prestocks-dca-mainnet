@@ -1,4 +1,4 @@
-# PreStocks DCA
+# PreDCA
 
 Automated weekly dollar-cost averaging (DCA) into tokenized pre-IPO stocks on **Solana Mainnet**.
 
@@ -6,7 +6,7 @@ Automated weekly dollar-cost averaging (DCA) into tokenized pre-IPO stocks on **
 
 ## Overview
 
-PreStocks DCA lets Solana users fund a personal on-chain USDC vault and run automated or manual purchases of tokenized pre-IPO equities (PreStocks). Users stay in control of their wallet and vault, with direct-route swaps priced through Jupiter and full one-transaction USDC withdrawal.
+PreDCA lets Solana users fund a personal on-chain USDC vault and run automated or manual purchases of tokenized pre-IPO equities (PreStocks). Users stay in control of their wallet and vault, with direct-route swaps priced through Jupiter and full one-transaction USDC withdrawal.
 
 ## Key Features
 
