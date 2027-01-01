@@ -110,13 +110,15 @@ test("pages workflow builds mainnet on dispatch and still deploys", () => {
     "NEXT_PUBLIC_DCA_API_URL",
     "NEXT_PUBLIC_KEEPER_URL",
     "NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY",
+    "HELIUS_RPC_URL",
   ]) {
     assert.match(requireStep, new RegExp(`secrets\\.${name}`));
     assert.match(requireStep, new RegExp(`missing secret ${name}`));
   }
 
   assert.doesNotMatch(pages, /until mainnet/);
-  assert.doesNotMatch(requireStep, /HELIUS_RPC_URL/);
+  assert.match(requireStep, /refusing to build without the five mainnet secrets/);
+  assert.doesNotMatch(requireStep, /four mainnet secrets/);
 
   const writeStart = pages.indexOf("name: Write runtime config.json");
   const checkStart = pages.indexOf("name: Check export paths");
@@ -131,7 +133,11 @@ test("pages workflow builds mainnet on dispatch and still deploys", () => {
     buildStep,
     /NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY:\s*\$\{\{\s*secrets\.NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY\s*\}\}/,
   );
-  assert.doesNotMatch(buildStep, /HELIUS_RPC_URL/);
+  assert.match(
+    buildStep,
+    /HELIUS_RPC_URL:\s*\$\{\{\s*secrets\.HELIUS_RPC_URL\s*\}\}/,
+  );
+  assert.doesNotMatch(buildStep, /NEXT_PUBLIC_HELIUS_RPC_URL/);
 
   const writeStep = pages.slice(writeStart, checkStart);
   assert.match(writeStep, /out\/config\.json/);
@@ -149,6 +155,8 @@ test("pages workflow builds mainnet on dispatch and still deploys", () => {
     acceptStep,
     /HELIUS_RPC_URL:\s*\$\{\{\s*secrets\.HELIUS_RPC_URL\s*\}\}/,
   );
-  assert.equal((pages.match(/secrets\.HELIUS_RPC_URL/g) ?? []).length, 1);
+  assert.equal((pages.match(/secrets\.HELIUS_RPC_URL/g) ?? []).length, 3);
   assert.doesNotMatch(pages.slice(uploadStart), /HELIUS_RPC_URL/);
+  assert.doesNotMatch(pages, /set -x/);
+  assert.doesNotMatch(pages, /NEXT_PUBLIC_HELIUS_RPC_URL/);
 });

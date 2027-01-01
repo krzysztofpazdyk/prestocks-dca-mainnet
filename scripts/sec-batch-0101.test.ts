@@ -324,9 +324,17 @@ function writeCleanExport(dir: string): string {
   return root;
 }
 
-function runCheckCli(dir: string, helius?: string) {
+function runCheckCli(
+  dir: string,
+  helius?: string,
+  ci?: { CI?: string; CF_PAGES?: string; GITHUB_ACTIONS?: string },
+) {
+  // Fresh map: CI flags are opt-in and parent secrets are not inherited.
   const env: Record<string, string | undefined> = { PATH: process.env.PATH };
   if (helius !== undefined) env.HELIUS_RPC_URL = helius;
+  if (ci?.CI !== undefined) env.CI = ci.CI;
+  if (ci?.CF_PAGES !== undefined) env.CF_PAGES = ci.CF_PAGES;
+  if (ci?.GITHUB_ACTIONS !== undefined) env.GITHUB_ACTIONS = ci.GITHUB_ACTIONS;
   return spawnSync(process.execPath, [CHECK_CLI], {
     cwd: dir,
     env: env as NodeJS.ProcessEnv,
@@ -607,4 +615,406 @@ test("Next.js dependency and APP_VERSION stay put, and the header flag is off", 
   assert.match(checker, /NEXT_PUBLIC_CLUSTER is not inlined to mainnet/);
   assert.match(checker, /usdc mint missing from the client bundle/);
   assert.match(checker, /mainnet program id missing from the client bundle/);
+});
+
+const FAIL_UNSET =
+  "FAIL HELIUS_RPC_URL: secret not set; keeper secret check required in CI.";
+const FAIL_SHORT =
+  "FAIL HELIUS_RPC_URL: secret not usable; keeper secret check required in CI.";
+const ENC_URL = `https://keeper.helius-rpc.com/AA?api-key=${KEEPER_KEY}`;
+const HYPHEN_KEY = "synthetic-KeeperKey0123456789ab";
+const HYPHEN_URL = `https://keeper.helius-rpc.com/AA?api-key=${HYPHEN_KEY}`;
+const ELEVEN = "shortsecret";
+const TWELVE = "xxxxxxxxxxxx";
+
+function cliBlob(result: { stdout?: string | null; stderr?: string | null }): string {
+  return `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+}
+
+function assertNoMaterial(blob: string, materials: readonly string[]) {
+  for (const material of materials) {
+    if (material.length < 8) continue;
+    assert.equal(blob.includes(material), false, "checker output leaked secret material");
+  }
+}
+
+function percentAll(value: string, upper: boolean): string {
+  return Buffer.from(value, "utf8")
+    .toString("hex")
+    .replace(/../g, (pair) => `%${upper ? pair.toUpperCase() : pair}`);
+}
+
+function unicodeAll(value: string, upper: boolean): string {
+  let out = "";
+  for (const ch of value) {
+    const hex = ch.charCodeAt(0).toString(16).padStart(4, "0");
+    out += `\\u${upper ? hex.toUpperCase() : hex}`;
+  }
+  return out;
+}
+
+function b64Forms(value: string): { padded: string; bare: string; url: string; urlPad: string } {
+  const padded = Buffer.from(value, "utf8").toString("base64");
+  const bare = padded.replace(/=+$/g, "");
+  const url = Buffer.from(value, "utf8").toString("base64url");
+  const urlPad = url + "=".repeat((4 - (url.length % 4)) % 4);
+  return { padded, bare, url, urlPad };
+}
+
+function hexForms(value: string): { lower: string; upper: string; mixed: string } {
+  const lower = Buffer.from(value, "utf8").toString("hex");
+  const upper = lower.toUpperCase();
+  let flipped = false;
+  const mixed = [...lower]
+    .map((ch) => {
+      if (!flipped && ch >= "a" && ch <= "f") {
+        flipped = true;
+        return ch.toUpperCase();
+      }
+      return ch;
+    })
+    .join("");
+  return { lower, upper, mixed };
+}
+
+function partialUnicodeAt(value: string, index: number, upper: boolean): string {
+  const hex = value.charCodeAt(index).toString(16).padStart(4, "0");
+  const token = `\\u${upper ? hex.toUpperCase() : hex}`;
+  return value.slice(0, index) + token + value.slice(index + 1);
+}
+
+function partialPercentAt(value: string, index: number, upper: boolean): string {
+  const hex = value.charCodeAt(index).toString(16).padStart(2, "0");
+  const token = `%${upper ? hex.toUpperCase() : hex}`;
+  return value.slice(0, index) + token + value.slice(index + 1);
+}
+
+function secretForms(value: string): string[] {
+  const b64 = b64Forms(value);
+  const hex = hexForms(value);
+  return [
+    value,
+    b64.padded,
+    b64.bare,
+    b64.url,
+    b64.urlPad,
+    hex.lower,
+    hex.upper,
+    hex.mixed,
+    percentAll(value, false),
+    percentAll(value, true),
+    unicodeAll(value, false),
+    unicodeAll(value, true),
+  ];
+}
+
+function expectFileLines(failures: string[], file: string, kinds: Array<"url" | "key">) {
+  const got = failures.filter((line) => line.startsWith(`${file} `)).sort();
+  const want = kinds
+    .map((kind) =>
+      kind === "url" ? `${file} contains HELIUS_RPC_URL` : `${file} contains HELIUS_RPC_URL key`,
+    )
+    .sort();
+  assert.deepEqual(got, want, file);
+}
+
+test("CI requires a usable keeper secret and local runs still warn", () => {
+  assert.equal(ELEVEN.length < 12, true);
+  assert.equal(TWELVE.length, 12);
+  const dir = mkdtempSync(join(tmpdir(), "predca-ci-secret-"));
+  const quiet = secretForms(KEEPER_URL).concat(secretForms(KEEPER_KEY), [SHORT_SECRET, ELEVEN, TWELVE]);
+  try {
+    writeCleanExport(dir);
+    const cases: Array<{
+      helius?: string;
+      ci?: { CI?: string; CF_PAGES?: string; GITHUB_ACTIONS?: string };
+      status: number;
+      includes: string;
+      excludes: string[];
+    }> = [
+      { ci: { CI: "true" }, status: 1, includes: FAIL_UNSET, excludes: ["ok mainnet client bundle", SKIP_UNSET] },
+      { helius: "", ci: { CI: "true" }, status: 1, includes: FAIL_UNSET, excludes: ["ok mainnet client bundle"] },
+      { helius: " \n\t ", ci: { CI: "true" }, status: 1, includes: FAIL_UNSET, excludes: ["ok mainnet client bundle"] },
+      {
+        helius: ELEVEN,
+        ci: { CI: "true" },
+        status: 1,
+        includes: FAIL_SHORT,
+        excludes: ["ok mainnet client bundle", SKIP_SHORT, ELEVEN],
+      },
+      {
+        helius: SHORT_SECRET,
+        ci: { CI: "true" },
+        status: 1,
+        includes: FAIL_SHORT,
+        excludes: ["ok mainnet client bundle", SHORT_SECRET],
+      },
+      { status: 0, includes: SKIP_UNSET, excludes: [FAIL_UNSET] },
+      { ci: { CI: "false" }, status: 0, includes: SKIP_UNSET, excludes: [FAIL_UNSET] },
+      { ci: { CI: "0" }, status: 0, includes: SKIP_UNSET, excludes: [FAIL_UNSET] },
+      { helius: "", ci: { CI: "false" }, status: 0, includes: SKIP_UNSET, excludes: [FAIL_UNSET] },
+      { helius: " \t", ci: { CI: "0" }, status: 0, includes: SKIP_UNSET, excludes: [FAIL_UNSET] },
+      {
+        helius: SHORT_SECRET,
+        ci: { CI: "false" },
+        status: 0,
+        includes: SKIP_SHORT,
+        excludes: [FAIL_SHORT, SHORT_SECRET],
+      },
+      {
+        helius: KEEPER_URL,
+        ci: { CI: "true" },
+        status: 0,
+        includes: "ok mainnet client bundle",
+        excludes: [FAIL_UNSET, FAIL_SHORT, SKIP_UNSET, SKIP_SHORT],
+      },
+      { ci: { CF_PAGES: "1" }, status: 1, includes: FAIL_UNSET, excludes: ["ok mainnet client bundle"] },
+      { ci: { GITHUB_ACTIONS: "true" }, status: 1, includes: FAIL_UNSET, excludes: ["ok mainnet client bundle"] },
+      {
+        ci: { CI: "false", CF_PAGES: "1" },
+        status: 1,
+        includes: FAIL_UNSET,
+        excludes: ["ok mainnet client bundle"],
+      },
+      {
+        helius: SHORT_SECRET,
+        ci: { GITHUB_ACTIONS: "true" },
+        status: 1,
+        includes: FAIL_SHORT,
+        excludes: [SHORT_SECRET, "ok mainnet client bundle"],
+      },
+      { ci: { CI: "1" }, status: 1, includes: FAIL_UNSET, excludes: ["ok mainnet client bundle"] },
+      {
+        helius: TWELVE,
+        ci: { CI: "true" },
+        status: 0,
+        includes: "ok mainnet client bundle",
+        excludes: [FAIL_UNSET, FAIL_SHORT, SKIP_UNSET, TWELVE],
+      },
+    ];
+    cases.forEach((item, index) => {
+      const result = runCheckCli(dir, item.helius, item.ci);
+      const blob = cliBlob(result);
+      assert.equal(result.status, item.status, `ci case ${index}`);
+      assert.equal(blob.includes(item.includes), true, `ci case ${index} missing marker`);
+      for (const banned of item.excludes) {
+        assert.equal(blob.includes(banned), false, `ci case ${index} extra marker`);
+      }
+      assertNoMaterial(blob, quiet);
+    });
+
+    const previous = {
+      CI: process.env.CI,
+      CF_PAGES: process.env.CF_PAGES,
+      GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
+      HELIUS_RPC_URL: process.env.HELIUS_RPC_URL,
+    };
+    process.env.CI = "true";
+    process.env.CF_PAGES = "1";
+    process.env.GITHUB_ACTIONS = "true";
+    process.env.HELIUS_RPC_URL = KEEPER_URL;
+    try {
+      const isolated = runCheckCli(dir);
+      const blob = cliBlob(isolated);
+      assert.equal(isolated.status, 0);
+      assert.equal(blob.includes(SKIP_UNSET), true);
+      assert.equal(blob.includes(FAIL_UNSET), false);
+      assertNoMaterial(blob, quiet);
+    } finally {
+      restore("CI", previous.CI);
+      restore("CF_PAGES", previous.CF_PAGES);
+      restore("GITHUB_ACTIONS", previous.GITHUB_ACTIONS);
+      restore("HELIUS_RPC_URL", previous.HELIUS_RPC_URL);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("encoded keeper leaks in text, css, and svg fail without printing the secret", () => {
+  const keyB64 = b64Forms(KEEPER_KEY);
+  const urlB64 = b64Forms(ENC_URL);
+  const keyHex = hexForms(KEEPER_KEY);
+  const urlHex = hexForms(ENC_URL);
+  assert.equal(keyB64.bare === keyB64.padded, false, "key base64 padding collapsed");
+  assert.equal(urlB64.bare === urlB64.url, false, "url base64url collapsed");
+  assert.equal(urlB64.padded.includes("/"), true, "standard base64 case missing");
+  assert.equal(urlB64.url.includes("_"), true, "base64url case missing");
+  assert.equal(urlB64.padded.includes(KEEPER_KEY), false, "url base64 contained the raw key");
+  assert.equal(urlB64.url.includes(keyB64.bare), false, "url base64 contained the key encoding");
+  assert.equal(urlHex.lower.endsWith(keyHex.lower), true, "hex suffix assumption");
+  assert.equal(keyHex.mixed === keyHex.lower, false, "mixed hex collapsed");
+
+  const apiHyphen = ENC_URL.indexOf("api-key") + 3;
+  const keyK = KEEPER_KEY.indexOf("K");
+  const hyphenAt = HYPHEN_KEY.indexOf("-");
+  const materials: string[] = [];
+  const remember = (value: string) => {
+    materials.push(value);
+    return value;
+  };
+
+  const dir = mkdtempSync(join(tmpdir(), "predca-encoded-leak-"));
+  try {
+    const root = writeCleanExport(dir);
+    const keyOnly: Array<[string, string]> = [
+      ["plain-key.txt", KEEPER_KEY],
+      ["b64-key.txt", keyB64.padded],
+      ["b64-key-bare.txt", keyB64.bare],
+      ["b64url-key.txt", keyB64.url],
+      ["b64url-key-pad.txt", keyB64.urlPad],
+      ["hex-key-lower.txt", keyHex.lower],
+      ["hex-key-upper.txt", keyHex.upper],
+      ["hex-key-mixed.txt", keyHex.mixed],
+      ["u-key-lower.txt", unicodeAll(KEEPER_KEY, false)],
+      ["u-key-upper.txt", unicodeAll(KEEPER_KEY, true)],
+      ["u-key-partial.txt", partialUnicodeAt(KEEPER_KEY, keyK, true)],
+      ["u-key-partial-lower.txt", partialUnicodeAt(KEEPER_KEY, keyK, false)],
+      ["pct-key.txt", percentAll(KEEPER_KEY, false)],
+      ["pct-key-upper.txt", percentAll(KEEPER_KEY, true)],
+      ["pct-key-partial.txt", partialPercentAt(KEEPER_KEY, keyK, true)],
+      ["pct-key-partial-lower.txt", partialPercentAt(KEEPER_KEY, keyK, false)],
+    ];
+    const urlBoth: Array<[string, string]> = [
+      ["plain-url.txt", ENC_URL],
+      ["hex-url-lower.txt", urlHex.lower],
+      ["hex-url-upper.txt", urlHex.upper],
+      ["hex-url-mixed.txt", urlHex.mixed],
+      ["u-url.txt", unicodeAll(ENC_URL, false)],
+      ["u-url-upper.txt", unicodeAll(ENC_URL, true)],
+      ["u-url-partial.txt", partialUnicodeAt(ENC_URL, apiHyphen, true)],
+      ["u-url-partial-lower.txt", partialUnicodeAt(ENC_URL, apiHyphen, false)],
+      ["pct-url.txt", percentAll(ENC_URL, false)],
+      ["pct-url-upper.txt", percentAll(ENC_URL, true)],
+      ["pct-url-2D.txt", partialPercentAt(ENC_URL, apiHyphen, true)],
+      ["pct-url-2d.txt", partialPercentAt(ENC_URL, apiHyphen, false)],
+    ];
+    const urlOnly: Array<[string, string]> = [
+      ["b64-url.txt", urlB64.padded],
+      ["b64-url-bare.txt", urlB64.bare],
+      ["b64url-url.txt", urlB64.url],
+      ["b64url-url-pad.txt", urlB64.urlPad],
+    ];
+    let mixed = ENC_URL.replace("-", "%2D");
+    mixed = mixed.replace("-", "\\u002d");
+    const writes: Array<[string, string, Array<"url" | "key">]> = [
+      ...keyOnly.map(([name, body]): [string, string, Array<"url" | "key">] => [name, body, ["key"]]),
+      ...urlBoth.map(([name, body]): [string, string, Array<"url" | "key">] => [name, body, ["url", "key"]]),
+      ...urlOnly.map(([name, body]): [string, string, Array<"url" | "key">] => [name, body, ["url"]]),
+      ["mixed-escapes.txt", mixed, ["url", "key"]],
+      ["dup-key.txt", `${KEEPER_KEY}\n${keyB64.padded}\n`, ["key"]],
+      ["leak.css", `.x{content:"${KEEPER_KEY}"}`, ["key"]],
+      ["LEAK.CSS", `/* ${ENC_URL} */`, ["url", "key"]],
+      ["leak.svg", `<svg>${ENC_URL}</svg>`, ["url", "key"]],
+      ["icon.SVG", `<svg>${KEEPER_KEY}</svg>`, ["key"]],
+    ];
+    for (const [name, body] of writes) {
+      remember(body);
+      writeFileSync(join(root, name), `${body}\n`);
+    }
+    const failures = checkExportSecrets(root, { HELIUS_RPC_URL: ENC_URL });
+    for (const [name, , kinds] of writes) expectFileLines(failures, name, kinds);
+    assert.equal(failures.some((line) => line.startsWith("config.json ")), false);
+
+    const cli = runCheckCli(dir, ENC_URL, { CI: "true" });
+    const blob = cliBlob(cli);
+    assert.equal(cli.status, 1);
+    assert.equal(blob.includes("leak.css contains HELIUS_RPC_URL key"), true);
+    assert.equal(blob.includes("icon.SVG contains HELIUS_RPC_URL key"), true);
+    assert.equal(blob.includes("leak.svg contains HELIUS_RPC_URL"), true);
+    assert.equal(blob.includes("LEAK.CSS contains HELIUS_RPC_URL"), true);
+    assert.equal(blob.includes("ok mainnet client bundle"), false);
+    assert.equal(blob.includes(FAIL_UNSET), false);
+    assertNoMaterial(blob, materials.concat(secretForms(KEEPER_KEY), secretForms(ENC_URL)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const hyphenDir = mkdtempSync(join(tmpdir(), "predca-hyphen-key-"));
+  try {
+    const root = writeCleanExport(hyphenDir);
+    const bodies = [
+      ["hyphen-pct.txt", partialPercentAt(HYPHEN_KEY, hyphenAt, true)],
+      ["hyphen-pct-lower.txt", partialPercentAt(HYPHEN_KEY, hyphenAt, false)],
+      ["hyphen-u.txt", partialUnicodeAt(HYPHEN_KEY, hyphenAt, true)],
+      ["hyphen-u-lower.txt", partialUnicodeAt(HYPHEN_KEY, hyphenAt, false)],
+    ] as const;
+    for (const [name, body] of bodies) writeFileSync(join(root, name), `${body}\n`);
+    const failures = checkExportSecrets(root, { HELIUS_RPC_URL: HYPHEN_URL });
+    for (const [name] of bodies) expectFileLines(failures, name, ["key"]);
+    const cli = runCheckCli(hyphenDir, HYPHEN_URL);
+    assert.equal(cli.status, 1);
+    assertNoMaterial(
+      cliBlob(cli),
+      bodies
+        .map(([, body]) => body)
+        .concat(secretForms(HYPHEN_KEY), secretForms(HYPHEN_URL)),
+    );
+  } finally {
+    rmSync(hyphenDir, { recursive: true, force: true });
+  }
+});
+
+test("clean css and svg, broken percent, and the frontend key stay quiet", () => {
+  const dir = mkdtempSync(join(tmpdir(), "predca-encoded-clean-"));
+  const materials = secretForms(KEEPER_KEY).concat(secretForms(ENC_URL), secretForms(FRONTEND_URL));
+  try {
+    const root = writeCleanExport(dir);
+    const frontendKey = "syntheticFrontendKey9876543210";
+    const keyB64 = b64Forms(frontendKey);
+    const urlB64 = b64Forms(FRONTEND_URL);
+    const keyHex = hexForms(frontendKey);
+    const urlHex = hexForms(FRONTEND_URL);
+    const apiHyphen = FRONTEND_URL.indexOf("api-key") + 3;
+    const files: Array<[string, string]> = [
+      ["clean.css", ".card{color:#112233}\n"],
+      ["clean.CSS", ".card{color:#abcdef}\n"],
+      ["clean.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>ok</text></svg>\n"],
+      ["clean.SVG", "<svg><rect width=\"1\" height=\"1\"/></svg>\n"],
+      [
+        "bad-percent.txt",
+        `% ${"%".repeat(4000)} %2 %ZZ %2G %%2d \\u \\u12 \\uXXXX \\uGHIJ \\u00GG 100%\n`,
+      ],
+      ["front-key.txt", `${frontendKey}\n`],
+      ["front-b64.txt", `${keyB64.padded}\n`],
+      ["front-b64-bare.txt", `${keyB64.bare}\n`],
+      ["front-b64url.txt", `${keyB64.url}\n`],
+      ["front-b64url-pad.txt", `${keyB64.urlPad}\n`],
+      ["front-hex.txt", `${keyHex.lower}\n`],
+      ["front-hex-upper.txt", `${keyHex.upper}\n`],
+      ["front-hex-mixed.txt", `${keyHex.mixed}\n`],
+      ["front-u.txt", `${unicodeAll(frontendKey, false)}\n`],
+      ["front-u-upper.txt", `${unicodeAll(frontendKey, true)}\n`],
+      ["front-u-partial.txt", `${partialUnicodeAt(frontendKey, frontendKey.indexOf("F"), true)}\n`],
+      ["front-pct.txt", `${percentAll(frontendKey, false)}\n`],
+      ["front-pct-upper.txt", `${percentAll(frontendKey, true)}\n`],
+      ["front-pct-partial.txt", `${partialPercentAt(frontendKey, frontendKey.indexOf("F"), false)}\n`],
+      ["front-url.txt", `${FRONTEND_URL}\n`],
+      ["front-url-b64.txt", `${urlB64.padded}\n`],
+      ["front-url-b64-bare.txt", `${urlB64.bare}\n`],
+      ["front-url-b64url.txt", `${urlB64.url}\n`],
+      ["front-url-b64url-pad.txt", `${urlB64.urlPad}\n`],
+      ["front-url-hex.txt", `${urlHex.lower}\n`],
+      ["front-url-hex-upper.txt", `${urlHex.upper}\n`],
+      ["front-url-hex-mixed.txt", `${urlHex.mixed}\n`],
+      ["front-url-u.txt", `${unicodeAll(FRONTEND_URL, false)}\n`],
+      ["front-url-u-partial.txt", `${partialUnicodeAt(FRONTEND_URL, apiHyphen, false)}\n`],
+      ["front-url-pct.txt", `${percentAll(FRONTEND_URL, true)}\n`],
+      ["front-url-pct-2d.txt", `${partialPercentAt(FRONTEND_URL, apiHyphen, false)}\n`],
+      ["front-url-pct-2D.txt", `${partialPercentAt(FRONTEND_URL, apiHyphen, true)}\n`],
+    ];
+    for (const [name, body] of files) {
+      materials.push(body);
+      writeFileSync(join(root, name), body);
+    }
+    assert.deepEqual(checkExportSecrets(root, { HELIUS_RPC_URL: ENC_URL }), []);
+    const cli = runCheckCli(dir, ENC_URL, { CI: "true" });
+    const blob = cliBlob(cli);
+    assert.equal(cli.status, 0);
+    assert.equal(blob.includes("ok mainnet client bundle"), true);
+    assert.equal(blob.includes("FAIL "), false);
+    assertNoMaterial(blob, materials);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

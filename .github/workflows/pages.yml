@@ -36,6 +36,7 @@ jobs:
           NEXT_PUBLIC_DCA_API_URL: ${{ secrets.NEXT_PUBLIC_DCA_API_URL }}
           NEXT_PUBLIC_KEEPER_URL: ${{ secrets.NEXT_PUBLIC_KEEPER_URL }}
           NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY: ${{ secrets.NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY }}
+          HELIUS_RPC_URL: ${{ secrets.HELIUS_RPC_URL }}
         run: |
           set -euo pipefail
           missing=0
@@ -55,8 +56,12 @@ jobs:
             echo "missing secret NEXT_PUBLIC_TYPESAFE_DEFAULT_KEY"
             missing=1
           fi
+          if [ -z "${HELIUS_RPC_URL}" ]; then
+            echo "missing secret HELIUS_RPC_URL"
+            missing=1
+          fi
           if [ "$missing" -ne 0 ]; then
-            echo "refusing to build without the four mainnet secrets"
+            echo "refusing to build without the five mainnet secrets"
             exit 1
           fi
           # Shape only. Print the variable name, never the value.
@@ -97,6 +102,8 @@ jobs:
           NEXT_PUBLIC_RPC_URL: ${{ secrets.NEXT_PUBLIC_RPC_URL }}
           NEXT_PUBLIC_DCA_API_URL: ${{ secrets.NEXT_PUBLIC_DCA_API_URL }}
           NEXT_PUBLIC_KEEPER_URL: ${{ secrets.NEXT_PUBLIC_KEEPER_URL }}
+          # Parent process only. nextBuildEnv strips this before `next build`.
+          HELIUS_RPC_URL: ${{ secrets.HELIUS_RPC_URL }}
 
       - name: Write runtime config.json
         env:
