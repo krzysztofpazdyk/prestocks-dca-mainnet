@@ -98,9 +98,6 @@ jobs:
           NEXT_PUBLIC_DCA_API_URL: ${{ secrets.NEXT_PUBLIC_DCA_API_URL }}
           NEXT_PUBLIC_KEEPER_URL: ${{ secrets.NEXT_PUBLIC_KEEPER_URL }}
 
-      - name: Acceptance checks
-        run: node scripts/check-mainnet-bundle.mjs
-
       - name: Write runtime config.json
         env:
           NEXT_PUBLIC_DCA_API_URL: ${{ secrets.NEXT_PUBLIC_DCA_API_URL }}
@@ -115,6 +112,11 @@ jobs:
           grep -q '/prestocks-dca-mainnet/_next/' out/index.html
           if grep -rqs 'prestocks-dca-noir3\.0' out; then echo 'old basePath in export'; exit 1; fi
           node --input-type=module -e 'import {readFileSync} from "node:fs"; const raw = readFileSync("out/config.json","utf8"); let cfg; try { cfg = JSON.parse(raw); } catch { console.error("config.json is not json"); process.exit(1); } const dca = typeof cfg.dcaApiUrl === "string" ? cfg.dcaApiUrl.trim() : ""; const keeper = typeof cfg.keeperUrl === "string" ? cfg.keeperUrl.trim() : ""; if (!dca || !keeper) { console.error("config.json missing dcaApiUrl or keeperUrl"); process.exit(1); }'
+
+      - name: Acceptance checks
+        run: node scripts/check-mainnet-bundle.mjs
+        env:
+          HELIUS_RPC_URL: ${{ secrets.HELIUS_RPC_URL }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

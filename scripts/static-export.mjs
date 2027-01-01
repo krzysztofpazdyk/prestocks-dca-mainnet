@@ -2,11 +2,15 @@
  * GitHub Pages static export cannot include the Jev Route Handler.
  * Stash app/api for the duration of `next build`, then restore.
  * After a successful export, drop the Next.js version from window.next.
+ * A CI mainnet build then runs the bundle checker in a separate process.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
+const CHECK_SCRIPT = join(MODULE_DIR, "check-mainnet-bundle.mjs");
 
 const JS_EXT = new Set([".js", ".mjs"]);
 
@@ -162,40 +166,110 @@ export function stripNextVersionInTree(root) {
   return changed;
 }
 
-function buildStaticExport() {
-  const api = "app/api";
-  const bak = "app/_api_export_stash";
+/**
+ * CI when `CI` is non-empty and not "false" or "0", or when Cloudflare Pages
+ * or GitHub Actions marks the build. Cluster compare is trimmed and lowercase.
+ * @param {Record<string, string | undefined>} env
+ */
+export function shouldRunMainnetBundleCheck(env) {
+  const ci = env.CI ?? "";
+  const ciOn = ci !== "" && ci !== "false" && ci !== "0";
+  const cloudflare = env.CF_PAGES === "1";
+  const actions = env.GITHUB_ACTIONS === "true";
+  const cluster = (env.NEXT_PUBLIC_CLUSTER ?? "").trim().toLowerCase();
+  return (ciOn || cloudflare || actions) && cluster === "mainnet";
+}
 
-  if (existsSync(api)) {
-    if (existsSync(bak)) {
-      renameSync(bak, `${bak}_${Date.now()}`);
+/**
+ * Copy of the environment for `next build`. The keeper URL stays on the
+ * parent process so the checker can still read it.
+ * @param {Record<string, string | undefined>} env
+ * @returns {Record<string, string | undefined>}
+ */
+export function nextBuildEnv(env) {
+  const copy = { ...env };
+  delete copy.HELIUS_RPC_URL;
+  return copy;
+}
+
+/**
+ * Stash app/api, run `next build`, restore the route handlers, then strip
+ * window.next.version. On a CI mainnet build, run the bundle checker after
+ * the strip. A failed build returns its own status and does not run the checker.
+ * The checker is a separate process because it imports this module.
+ * @param {{
+ *   env?: Record<string, string | undefined>,
+ *   spawn?: any,
+ *   existsSync?: (path: string) => boolean,
+ *   renameSync?: (from: string, to: string) => void,
+ *   rmSync?: (path: string, options?: { recursive?: boolean, force?: boolean }) => void,
+ *   writeFileSync?: (path: string, data: string) => void,
+ *   stripNextVersionInTree?: (root: string) => number,
+ *   outDir?: string,
+ *   apiDir?: string,
+ *   bakDir?: string,
+ * }} [options]
+ * @returns {number}
+ */
+export function runStaticExport(options = {}) {
+  const env = options.env ?? process.env;
+  const spawn = options.spawn ?? spawnSync;
+  const exists = options.existsSync ?? existsSync;
+  const rename = options.renameSync ?? renameSync;
+  const remove = options.rmSync ?? rmSync;
+  const write = options.writeFileSync ?? writeFileSync;
+  const strip = options.stripNextVersionInTree ?? stripNextVersionInTree;
+  const outDir = options.outDir ?? "out";
+  const api = options.apiDir ?? "app/api";
+  const bak = options.bakDir ?? "app/_api_export_stash";
+
+  if (exists(api)) {
+    if (exists(bak)) {
+      rename(bak, `${bak}_${Date.now()}`);
     }
-    renameSync(api, bak);
+    rename(api, bak);
   }
 
   // Drop leftover `next dev` types that still import the stashed Route Handlers.
   for (const stale of [".next/dev/types/app/api", ".next/types/app/api"]) {
-    if (existsSync(stale)) {
-      rmSync(stale, { recursive: true, force: true });
+    if (exists(stale)) {
+      remove(stale, { recursive: true, force: true });
     }
   }
 
-  const result = spawnSync(
+  const result = spawn(
     "npx",
     ["next", "build", "--webpack"],
-    { stdio: "inherit", env: process.env, shell: false },
+    { stdio: "inherit", env: nextBuildEnv(env), shell: false },
   );
 
-  if (existsSync(bak)) {
-    renameSync(bak, api);
+  if (exists(bak)) {
+    rename(bak, api);
   }
 
-  if (result.status === 0 && existsSync("out")) {
-    writeFileSync("out/.nojekyll", "");
-    stripNextVersionInTree("out");
+  const status = result.status ?? 1;
+  if (status !== 0 || !exists(outDir)) {
+    return status;
   }
 
-  process.exit(result.status ?? 1);
+  write(join(outDir, ".nojekyll"), "");
+  strip(outDir);
+
+  if (shouldRunMainnetBundleCheck(env)) {
+    const check = spawn(
+      process.execPath,
+      [CHECK_SCRIPT],
+      { stdio: "inherit", env, shell: false },
+    );
+    const checkStatus = check.status ?? 1;
+    if (checkStatus !== 0) return checkStatus;
+  }
+
+  return 0;
+}
+
+function buildStaticExport() {
+  process.exit(runStaticExport());
 }
 
 if (invokedDirectly()) {
