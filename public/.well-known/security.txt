@@ -1,0 +1,4 @@
+Contact: mailto:chris.pazdyk+security@mail.grokbot.com
+Expires: 2027-12-31T23:59:59Z
+Preferred-Languages: pl, en
+Canonical: https://predca.app/.well-known/security.txt

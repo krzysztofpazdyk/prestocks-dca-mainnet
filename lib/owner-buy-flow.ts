@@ -707,7 +707,11 @@ function makeLoader(
         destination: destinationKey,
         useShared,
       });
-      if (quoted.direct) return { quoted, useShared };
+      if (quoted.direct) {
+        // Size retries pass useShared through. The first direct buy does not.
+        if (useShared && hasTakerTokenAccount(quoted.accounts, taker, quoted.mints)) throw noDirect(locale);
+        return { quoted, useShared };
+      }
       if (hasTakerTokenAccount(quoted.accounts, taker, quoted.mints)) {
         if (useShared) throw noDirect(locale);
         const altUrl = jupBuildUrl({
@@ -729,7 +733,7 @@ function makeLoader(
           destination: destinationKey,
           useShared: true,
         });
-        if (!alternative.direct && hasTakerTokenAccount(alternative.accounts, taker, alternative.mints)) {
+        if (hasTakerTokenAccount(alternative.accounts, taker, alternative.mints)) {
           throw noDirect(locale);
         }
         if (!alternative.direct) await assertIndirectCustody(deps, alternative, destinationKey, locale);
