@@ -169,6 +169,7 @@ async function buy(args: {
   respond: (url: URL, index: number) => Response;
   load?: boolean | ((addresses: readonly string[]) => Promise<readonly View[]>);
   ataExists?: boolean;
+  onSimulate?: () => void;
 }) {
   const group = args.group ?? parties();
   const mint = args.mint ?? SPACEX;
@@ -204,7 +205,10 @@ async function buy(args: {
       return args.respond(url, urls.length);
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
-    simulate: async () => ({ err: null, units: 100, logs: [] }),
+    simulate: async () => {
+      args.onSimulate?.();
+      return { err: null, units: 100, logs: [] };
+    },
     signAll: async (txs: VersionedTransaction[]) => {
       signed += txs.length;
       return txs;
@@ -806,4 +810,179 @@ test("a missing account lookup rejects an indirect route before signing", async 
   assert.equal(seen.signed, 0);
   assert.equal(seen.urls.length, 1);
   assert.match(seen.result.message ?? "", /RPC/);
+});
+
+function directPlan() {
+  return [hop(USDC_MAINNET_MINT, SPACEX)];
+}
+
+test("a direct shared-account alternative with a leftover taker account is rejected before signing", async () => {
+  const group = parties();
+  const source = key();
+  const takerOut = key();
+  const wsol = ataOf(SOL, group.userConfig);
+  let sims = 0;
+  const dirty = await buy({
+    group,
+    onSimulate: () => {
+      sims += 1;
+    },
+    respond: (url) => {
+      const shared = url.searchParams.get("useSharedAccounts") === "true";
+      if (!shared) {
+        return jsonResponse(
+          buildBody({
+            mint: SPACEX,
+            plan: twoHop(SPACEX),
+            accounts: routeAccounts(source, takerOut, [{ pubkey: wsol, isSigner: false, isWritable: true }]),
+          }),
+        );
+      }
+      return jsonResponse(
+        buildBody({
+          mint: SPACEX,
+          plan: directPlan(),
+          accounts: routeAccounts(key(), key(), [{ pubkey: wsol, isSigner: false, isWritable: true }]),
+        }),
+      );
+    },
+  });
+  assert.equal(dirty.result.ok, false);
+  assert.equal(dirty.result.prepared, null);
+  assert.equal(dirty.result.message, NO_DIRECT);
+  assert.equal(dirty.signed, 0);
+  assert.equal(sims, 0);
+  assert.equal(dirty.lookups, 0);
+  assert.equal(dirty.urls.length, 2);
+  assert.equal(dirty.urls[0]?.searchParams.get("useSharedAccounts"), null);
+  assert.equal(dirty.urls[1]?.searchParams.get("useSharedAccounts"), "true");
+  assert.equal(dirty.urls.some((url) => url.searchParams.get("maxAccounts") !== "40"), false);
+
+  let looked = 0;
+  const clean = await buy({
+    group,
+    respond: (url) => {
+      const shared = url.searchParams.get("useSharedAccounts") === "true";
+      if (!shared) {
+        return jsonResponse(
+          buildBody({
+            mint: SPACEX,
+            plan: twoHop(SPACEX),
+            accounts: routeAccounts(source, takerOut, [{ pubkey: wsol, isSigner: false, isWritable: true }]),
+          }),
+        );
+      }
+      return jsonResponse(
+        buildBody({
+          mint: SPACEX,
+          plan: directPlan(),
+          accounts: routeAccounts(key(), key()),
+        }),
+      );
+    },
+    load: async () => {
+      looked += 1;
+      throw new Error("direct alternative must not read accounts");
+    },
+  });
+  assert.equal(clean.result.ok, true, clean.result.message ?? "");
+  assert.equal(clean.result.prepared?.legs.length, 1);
+  assert.equal(clean.signed, 0);
+  assert.equal(looked, 0);
+  assert.equal(clean.urls.length, 2);
+  assert.equal(clean.urls[1]?.searchParams.get("useSharedAccounts"), "true");
+});
+
+test("a shared size retry that returns a direct route with a taker account is rejected", async () => {
+  const group = parties();
+  const source = key();
+  const takerOut = key();
+  const wsol = ataOf(SOL, group.userConfig);
+  const pool = group.pool.toBase58();
+  const authority = key();
+  const loaded: string[] = [];
+  const extras: JupAccount[] = [];
+  for (let i = 0; i < 60; i++) {
+    const pubkey = key();
+    loaded.push(pubkey);
+    extras.push({ pubkey, isSigner: false, isWritable: false });
+  }
+  const alt = key();
+  let sims = 0;
+  const retry = await buy({
+    group,
+    onSimulate: () => {
+      sims += 1;
+    },
+    respond: (url) => {
+      const cap = url.searchParams.get("maxAccounts");
+      const shared = url.searchParams.get("useSharedAccounts") === "true";
+      if (!shared) {
+        return jsonResponse(
+          buildBody({
+            mint: SPACEX,
+            plan: twoHop(SPACEX),
+            accounts: routeAccounts(source, takerOut, [{ pubkey: wsol, isSigner: false, isWritable: true }]),
+          }),
+        );
+      }
+      if (cap === "40") {
+        return jsonResponse(
+          buildBody({
+            mint: SPACEX,
+            plan: twoHop(SPACEX),
+            data: SHARED_V2,
+            accounts: [...sharedAccounts(authority, source, pool, takerOut), ...extras],
+            tables: { [alt]: loaded },
+          }),
+        );
+      }
+      return jsonResponse(
+        buildBody({
+          mint: SPACEX,
+          plan: directPlan(),
+          accounts: routeAccounts(key(), key(), [{ pubkey: wsol, isSigner: false, isWritable: true }]),
+        }),
+      );
+    },
+    load: accountsFor(group, { [pool]: tokenView(Keypair.generate().publicKey) }),
+  });
+  assert.equal(retry.result.ok, false);
+  assert.equal(retry.result.prepared, null);
+  assert.equal(retry.result.message, NO_DIRECT);
+  assert.equal(retry.signed, 0);
+  assert.equal(sims, 0);
+  assert.deepEqual(
+    retry.urls.map((url) => [url.searchParams.get("maxAccounts"), url.searchParams.get("useSharedAccounts")]),
+    [
+      ["40", null],
+      ["40", "true"],
+      ["32", "true"],
+    ],
+  );
+
+  const buyer = parties();
+  const takerWsol = ataOf(SOL, buyer.userConfig);
+  let looked = 0;
+  const initial = await buy({
+    group: buyer,
+    respond: (url) => {
+      assert.equal(url.searchParams.get("useSharedAccounts"), null);
+      return jsonResponse(
+        buildBody({
+          mint: SPACEX,
+          plan: directPlan(),
+          accounts: routeAccounts(key(), key(), [{ pubkey: takerWsol, isSigner: false, isWritable: true }]),
+        }),
+      );
+    },
+    load: async () => {
+      looked += 1;
+      throw new Error("direct route must not read accounts");
+    },
+  });
+  assert.equal(initial.result.ok, true, initial.result.message ?? "");
+  assert.equal(looked, 0);
+  assert.equal(initial.urls.length, 1);
+  assert.equal(initial.signed, 0);
 });

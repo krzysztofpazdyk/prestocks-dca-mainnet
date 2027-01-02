@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { applyPageCsp } from "./page-csp.mjs";
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 const CHECK_SCRIPT = join(MODULE_DIR, "check-mainnet-bundle.mjs");
@@ -194,8 +195,10 @@ export function nextBuildEnv(env) {
 
 /**
  * Stash app/api, run `next build`, restore the route handlers, then strip
- * window.next.version. On a CI mainnet build, run the bundle checker after
- * the strip. A failed build returns its own status and does not run the checker.
+ * window.next.version. Hash inline scripts into `out/_headers` after the
+ * strip and before the bundle checker. The tracked `public/_headers` template
+ * is not rewritten. On a CI mainnet build, run the bundle checker after that.
+ * A failed build returns its own status and does not run the checker.
  * The checker is a separate process because it imports this module.
  * @param {{
  *   env?: Record<string, string | undefined>,
@@ -205,6 +208,9 @@ export function nextBuildEnv(env) {
  *   rmSync?: (path: string, options?: { recursive?: boolean, force?: boolean }) => void,
  *   writeFileSync?: (path: string, data: string) => void,
  *   stripNextVersionInTree?: (root: string) => number,
+ *   applyPageCsp?: (args: { outDir: string, templatePath: string }) => unknown,
+ *   headersTemplate?: string,
+ *   onCspSummary?: (summary: { rules: number, longest: number, pages: number, pageRules: number, externalized: number }) => void,
  *   outDir?: string,
  *   apiDir?: string,
  *   bakDir?: string,
@@ -255,6 +261,22 @@ export function runStaticExport(options = {}) {
   write(join(outDir, ".nojekyll"), "");
   strip(outDir);
 
+  const applyCsp = options.applyPageCsp ?? applyPageCsp;
+  let cspSummary = null;
+  try {
+    cspSummary = applyCsp({
+      outDir,
+      templatePath: options.headersTemplate ?? join(MODULE_DIR, "..", "public", "_headers"),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(message);
+    return 1;
+  }
+  if (cspSummary && typeof cspSummary === "object") {
+    options.onCspSummary?.(cspSummary);
+  }
+
   if (shouldRunMainnetBundleCheck(env)) {
     const check = spawn(
       process.execPath,
@@ -269,7 +291,14 @@ export function runStaticExport(options = {}) {
 }
 
 function buildStaticExport() {
-  process.exit(runStaticExport());
+  const code = runStaticExport({
+    onCspSummary(summary) {
+      console.log(
+        `csp: rules=${summary.rules} longest=${summary.longest} pages=${summary.pages} pageRules=${summary.pageRules} externalized=${summary.externalized}`,
+      );
+    },
+  });
+  process.exit(code);
 }
 
 if (invokedDirectly()) {

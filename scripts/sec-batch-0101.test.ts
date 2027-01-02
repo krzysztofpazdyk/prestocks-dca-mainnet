@@ -464,6 +464,10 @@ function runExportProbe(
       calls.push(`strip ${root}`);
       return 0;
     },
+    applyPageCsp: () => {
+      calls.push("csp");
+      return 0;
+    },
     spawn: (command: string, args: string[], options: { stdio: string; env: ExportEnv; shell: boolean }) => {
       const check = args[0]?.includes("check-mainnet-bundle.mjs") === true;
       calls.push(check ? "spawn check" : "spawn next");
@@ -509,6 +513,7 @@ test("CI mainnet export runs Next, strips the version, then checks", () => {
     "spawn next",
     "write out/.nojekyll",
     "strip out",
+    "csp",
     "spawn check",
   ]);
   assert.equal(present.has("app/api"), true);
@@ -556,6 +561,7 @@ test("a failed build skips the bundle check and a check failure fails the build"
     "spawn next",
     "write out/.nojekyll",
     "strip out",
+    "csp",
     "spawn check",
   ]);
 
@@ -601,7 +607,7 @@ test("devnet and local builds do not run the mainnet bundle check", () => {
     const calls: string[] = [];
     const status = runExportProbe(env, () => ({ status: 0 }), new Set(["app/api", "out"]), calls);
     assert.equal(status, 0);
-    assert.deepEqual(calls, ["spawn next", "write out/.nojekyll", "strip out"]);
+    assert.deepEqual(calls, ["spawn next", "write out/.nojekyll", "strip out", "csp"]);
   }
 });
 
