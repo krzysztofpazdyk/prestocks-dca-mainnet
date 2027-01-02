@@ -8,6 +8,7 @@ import {
   AutoWeeklyBuyBanner,
   AutoWeeklyBuyProvider,
 } from "@/lib/hooks/useAutoWeeklyBuy";
+import { FeeTermsConfirm } from "@/components/FeeTermsConfirm";
 import { Nav } from "@/components/Nav";
 import { OkMsgRouteReset } from "@/components/OkMsgRouteReset";
 
@@ -44,6 +45,7 @@ export default function RootLayout({
                 <OkMsgRouteReset />
                 <Nav />
                 <AutoWeeklyBuyBanner />
+                <FeeTermsConfirm />
                 <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
                   {children}
                 </main>

@@ -124,6 +124,7 @@ test("owner_buy_leg appends mint list, price ref, and the system program", () =>
         data: route.toString("base64"),
       },
       addressesByLookupTableAddress: {},
+      transactionVersion: 0,
     },
     { outputMint: mint, amount: BigInt(1_000_000) },
   );

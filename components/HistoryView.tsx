@@ -19,7 +19,7 @@ import {
   writeRunOriginCache,
   type RunOrigin,
 } from "@/lib/run-origin";
-import { feeUsdForRun } from "@/lib/fee-display";
+import { feeUsdForRun, feeUsdFromRaw } from "@/lib/fee-display";
 import { useAutoWeeklyBuy } from "@/lib/hooks/useAutoWeeklyBuy";
 import { useI18n } from "@/lib/i18n";
 
@@ -121,6 +121,7 @@ export function HistoryView() {
             const generation = extras.generation ?? 0;
             const index = run.runIndex.toString();
             const runIndex = Number(index);
+            const recordedFee = feeUsdFromRaw((run as { feeUsdc?: bigint }).feeUsdc);
             return (
               <li
                 key={`${generation}:${index}:${run.slot.toString()}`}
@@ -138,12 +139,16 @@ export function HistoryView() {
                   historyOrigin={predca.historyOrigins[`${generation}:${index}`] ?? null}
                   previousAccount={extras.previousAccount === true}
                   fillKey={historyFillKey(Number.isFinite(runIndex) ? runIndex : 0, generation)}
-                  feeUsd={feeUsdForRun(
-                    autoBuy.fees,
-                    run.runIndex.toString(),
-                    generation,
-                    predca.historyGeneration,
-                  )}
+                  feeUsd={
+                    recordedFee !== undefined
+                      ? recordedFee
+                      : feeUsdForRun(
+                          autoBuy.fees,
+                          run.runIndex.toString(),
+                          generation,
+                          predca.historyGeneration,
+                        )
+                  }
                 />
               </li>
             );

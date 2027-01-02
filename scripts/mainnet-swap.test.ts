@@ -29,7 +29,7 @@ import {
   OWNER_BUY_LEG_DISC,
   assembleOwnerBuy,
   buyPreviewLine,
-  jupQuoteUrl,
+  jupBuildUrl,
   mapBuyError,
   missingLegs,
   parseJupBuild,
@@ -108,15 +108,12 @@ function buildBody(args: {
     setupInstructions: [{ programId: "setup-should-not-land" }],
     cleanupInstruction: { programId: "cleanup-should-not-land" },
     addressesByLookupTableAddress: {},
+    transactionVersion: 0,
   };
 }
 
-function mintFromJupCall(input: RequestInfo | URL, init?: RequestInit): { url: string; mint: string; quote: URL | null } {
+function mintFromJupCall(input: RequestInfo | URL): { url: string; mint: string; quote: URL | null } {
   const url = String(input);
-  if (url.includes("/swap/v1/swap-instructions")) {
-    const sent = JSON.parse(String(init?.body ?? "{}")) as { quoteResponse?: { outputMint?: string } };
-    return { url, mint: sent.quoteResponse?.outputMint ?? ANTH, quote: null };
-  }
   const quote = new URL(url);
   return { url, mint: quote.searchParams.get("outputMint") ?? ANTH, quote };
 }
@@ -403,7 +400,7 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
   const urls: string[] = [];
   const clock = 1_000_000;
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const call = mintFromJupCall(input, init);
+    const call = mintFromJupCall(input);
     urls.push(call.url);
     assert.equal(call.url.includes("/swap/v2/execute"), false);
     assert.equal(call.url.includes("/order"), false);
@@ -444,7 +441,7 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
     ataExists: { [ANTH]: true, [OPENAI]: true, [SPACEX]: true },
   });
   assert.equal(result.ok, true);
-  assert.equal(urls.length, 6);
+  assert.equal(urls.length, 3);
   assert.equal(signed, 0);
   assert.equal(result.signatures.length, 0);
   const bought = await signPreparedOwnerBuy({
@@ -472,9 +469,10 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
     ataExists: { [ANTH]: true, [OPENAI]: true, [SPACEX]: true },
   }, result.prepared!);
   assert.equal(bought.ok, true);
-  assert.equal(urls.length, 6);
-  assert.equal(urls.filter((url) => url.includes("/swap/v1/quote")).every((url) => url.includes("onlyDirectRoutes=true")), true);
-  assert.equal(urls.some((url) => url === "https://api.jup.ag/swap/v1/swap-instructions"), true);
+  assert.equal(urls.length, 3);
+  assert.equal(urls.every((url) => url.startsWith("https://api.jup.ag/swap/v2/build?")), true);
+  assert.equal(urls.every((url) => url.includes("transactionVersion=0") && url.includes("dynamicSwap=false")), true);
+  assert.equal(urls.some((url) => url.includes("onlyDirectRoutes") || url.includes("platformFeeBps") || url.includes("feeAccount") || url.includes("swap-instructions")), false);
   assert.equal(signed, 3);
   assert.equal(sims.every((row) => row.sigVerify === false && row.replaceRecentBlockhash === true), true);
   assert.equal(bought.outcomes.filter((row) => row.ok).length, 3);
@@ -492,7 +490,7 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
     now: () => 5_000,
     sleep: async () => {},
     fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const call = mintFromJupCall(input, init);
+      const call = mintFromJupCall(input);
       retryUrls.push(call.url);
       retryMint = call.mint;
       return jsonResponse(buildBody({
@@ -535,7 +533,7 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
     now: () => 8_000,
     sleep: async () => {},
     fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const call = mintFromJupCall(input, init);
+      const call = mintFromJupCall(input);
       again.push(call.url);
       return jsonResponse(buildBody({
         source: vault,
@@ -553,7 +551,7 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
     ataExists: Object.fromEntries(mints.map((mint) => [mint, true])),
     mode: "retry",
   });
-  assert.equal(again.length, 2);
+  assert.equal(again.length, 1);
   assert.equal(again[0].includes(OPENAI), true);
 
   const openAuto = snap({ runOrigin: 1, runIndex: BigInt(3), runStatus: 1 });
@@ -568,7 +566,7 @@ test("a manual run builds three legs, retries only the failed one, and refuses J
     now: () => 2_000,
     sleep: async () => {},
     fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const call = mintFromJupCall(input, init);
+      const call = mintFromJupCall(input);
       return jsonResponse(buildBody({
         source: vault,
         outAmount: "1000",
@@ -708,18 +706,31 @@ test("a 314-byte account decodes as the mainnet card", () => {
   assert.equal(decoded.card, undefined);
 });
 
-test("quote url asks Jupiter for a direct route", () => {
-  const url = jupQuoteUrl({
+test("build url is one v2 request with transactionVersion 0", () => {
+  const taker = Keypair.generate().publicKey.toBase58();
+  const destination = Keypair.generate().publicKey.toBase58();
+  const url = jupBuildUrl({
     outputMint: ANTH,
     amount: BigInt(1000),
     slippageBps: 50,
     maxAccounts: 40,
+    taker,
+    destinationTokenAccount: destination,
   });
-  assert.match(url, /^https:\/\/api\.jup\.ag\/swap\/v1\/quote\?/);
-  assert.equal(url.includes("onlyDirectRoutes=true"), true);
+  const params = new URL(url).searchParams;
+  assert.match(url, /^https:\/\/api\.jup\.ag\/swap\/v2\/build\?/);
+  assert.equal(params.get("transactionVersion"), "0");
+  assert.equal(params.get("dynamicSwap"), "false");
+  assert.equal(params.get("wrapAndUnwrapSol"), "false");
+  assert.equal(params.get("maxAccounts"), "40");
+  assert.equal(params.get("taker"), taker);
+  assert.equal(params.get("destinationTokenAccount"), destination);
+  assert.equal(params.get("onlyDirectRoutes"), null);
+  assert.equal(params.get("platformFeeBps"), null);
+  assert.equal(params.get("feeAccount"), null);
   assert.equal(url.includes("/execute"), false);
-  assert.equal(url.includes("/swap/v2/build"), false);
   assert.equal(url.includes("api-key"), false);
+  assert.equal(url.includes("swap/v1"), false);
 });
 
 test("a route over 1232 bytes is rebuilt with a smaller maxAccounts", async () => {
@@ -737,7 +748,7 @@ test("a route over 1232 bytes is rebuilt with a smaller maxAccounts", async () =
     now: () => 5_000,
     sleep: async () => {},
     fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const call = mintFromJupCall(input, init);
+      const call = mintFromJupCall(input);
       urls.push(call.url);
       if (call.quote) lastCap = call.quote.searchParams.get("maxAccounts") ?? "40";
       return jsonResponse(

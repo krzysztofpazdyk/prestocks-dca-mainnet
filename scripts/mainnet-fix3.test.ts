@@ -13,10 +13,8 @@ import {
   PREDCA_MAINNET_PROGRAM,
   assembleOwnerBuy,
   classifyBuyFailure,
-  jupQuoteUrl,
-  jupSwapIxBody,
+  jupBuildUrl,
   mapBuyError,
-  mergeQuoteAndSwap,
   parseJupBuild,
   quoteHasNoRoute,
   rewriteSwapAccounts,
@@ -115,6 +113,7 @@ function ixBody(outputMint: string, data: Uint8Array, accounts: JupAccount[], se
       ? [{ programId: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", accounts: [{ pubkey: setupPubkey, isSigner: false, isWritable: true }], data: "AQ==" }]
       : [],
     addressesByLookupTableAddress: {},
+    transactionVersion: 0,
   };
 }
 
@@ -130,35 +129,54 @@ function ourLines(code: number, name: string, form: "thrown" | "occurred" = "thr
   ];
 }
 
-test("quote url forces a direct Jupiter route and the swap body has no platform fee", () => {
-  const url = jupQuoteUrl({ outputMint: POLY, amount: BigInt(1_000_000), slippageBps: 50, maxAccounts: 40 });
-  assert.match(url, /^https:\/\/api\.jup\.ag\/swap\/v1\/quote\?/);
-  assert.equal(new URL(url).searchParams.get("onlyDirectRoutes"), "true");
-  assert.equal(url.includes("/swap/v2/build"), false);
-  const body = jupSwapIxBody({
-    quoteResponse: { outAmount: "1" },
-    userPublicKey: Keypair.generate().publicKey.toBase58(),
-    destinationTokenAccount: Keypair.generate().publicKey.toBase58(),
+test("build url is one v2 request and a direct route is not a query flag", () => {
+  const taker = Keypair.generate().publicKey.toBase58();
+  const destination = Keypair.generate().publicKey.toBase58();
+  const url = jupBuildUrl({
+    outputMint: POLY,
+    amount: BigInt(1_000_000),
+    slippageBps: 50,
+    maxAccounts: 40,
+    taker,
+    destinationTokenAccount: destination,
   });
-  assert.equal(body.wrapAndUnwrapSol, false);
-  assert.equal(body.skipUserAccountsRpcCalls, true);
-  assert.equal("feeAccount" in body, false);
-  assert.equal("platformFeeBps" in body, false);
+  const params = new URL(url).searchParams;
+  assert.match(url, /^https:\/\/api\.jup\.ag\/swap\/v2\/build\?/);
+  assert.equal(params.get("transactionVersion"), "0");
+  assert.equal(params.get("dynamicSwap"), "false");
+  assert.equal(params.get("wrapAndUnwrapSol"), "false");
+  assert.equal(params.get("maxAccounts"), "40");
+  assert.equal(params.get("taker"), taker);
+  assert.equal(params.get("destinationTokenAccount"), destination);
+  assert.equal(params.get("onlyDirectRoutes"), null);
+  assert.equal(params.get("platformFeeBps"), null);
+  assert.equal(params.get("feeAccount"), null);
+  assert.equal(url.includes("swap/v1"), false);
   assert.equal(quoteHasNoRoute({ error: "No routes found" }), true);
   assert.equal(routePlanIsDirect(directPlan(KALSHI, 2), KALSHI), true);
   assert.equal(routePlanIsDirect(hopPlan(POLY, SOL), POLY), false);
   assert.equal(routePlanIsDirect(hopPlan(POLY, USDT), POLY), false);
 });
 
-test("real V1 and V2 responses rewrite every source and destination copy", () => {
+function recordedBuild(raw: Record<string, unknown>): Record<string, unknown> {
+  return { ...raw, transactionVersion: raw.transactionVersion ?? 0 };
+}
+
+test("recorded routes rewrite every source and destination copy", () => {
   const v1 = JSON.parse(readFileSync(new URL("./fixtures/jup-v1-kalshi-route.json", import.meta.url), "utf8"));
   const v2 = JSON.parse(readFileSync(new URL("./fixtures/jup-v2-kalshi-route.json", import.meta.url), "utf8"));
   const owner = Keypair.generate().publicKey;
   const vault = Keypair.generate().publicKey;
   const dest = ataFor(owner, KALSHI);
+  const v1Build = recordedBuild({
+    ...v1.quote,
+    swapInstruction: v1.swapInstruction,
+    setupInstructions: v1.setupInstructions,
+    addressLookupTableAddresses: v1.addressLookupTableAddresses,
+  });
   for (const [label, raw] of [
-    ["v1", mergeQuoteAndSwap(v1.quote, v1)],
-    ["v2", v2],
+    ["v1", v1Build],
+    ["v2", recordedBuild(v2)],
   ] as const) {
     const build = parseJupBuild(raw, { outputMint: KALSHI, amount: BigInt(1000000) });
     const layout = routeLayout(build.data);
@@ -180,7 +198,7 @@ test("real V1 and V2 responses rewrite every source and destination copy", () =>
   // The setup payer is also the route authority, so it stays in the swap accounts.
   // Jupiter's ATA setup instruction stays out. System program is an account of
   // owner_buy_leg (the price-ref create), not its own instruction.
-  const build = parseJupBuild(mergeQuoteAndSwap(v1.quote, v1), { outputMint: KALSHI, amount: BigInt(1000000) });
+  const build = parseJupBuild(v1Build, { outputMint: KALSHI, amount: BigInt(1000000) });
   const tx = assembleOwnerBuy({
     owner,
     config: Keypair.generate().publicKey,
@@ -254,14 +272,13 @@ test("multi-hop routes are skipped and a direct route is still bought", async ()
     requestedMints: [POLY, SPACEX, OPENAI],
     now: () => 5_000,
     sleep: async () => {},
-    fetchImpl: (async (input: RequestInfo | URL) => {
+    fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes("/swap-instructions")) {
-        posts.push(url);
-        return jsonResponse({});
-      }
+      assert.notEqual((init?.method ?? "GET").toUpperCase(), "POST");
+      posts.push(url);
       const mint = new URL(url).searchParams.get("outputMint") ?? POLY;
-      assert.equal(new URL(url).searchParams.get("onlyDirectRoutes"), "true");
+      assert.equal(new URL(url).searchParams.get("onlyDirectRoutes"), null);
+      assert.equal(new URL(url).searchParams.get("transactionVersion"), "0");
       return jsonResponse({
         inputMint: USDC_MAINNET_MINT,
         outputMint: mint,
@@ -269,6 +286,7 @@ test("multi-hop routes are skipped and a direct route is still bought", async ()
         outAmount: "10",
         otherAmountThreshold: "9",
         routePlan: hops[mint],
+        transactionVersion: 0,
       });
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
@@ -282,13 +300,15 @@ test("multi-hop routes are skipped and a direct route is still bought", async ()
     send: async () => "no",
   });
   assert.equal(skipped.prepared, null);
-  assert.equal(posts.length, 0);
+  assert.equal(posts.length, 3);
+  assert.equal(posts.every((url) => url.startsWith("https://api.jup.ag/swap/v2/build?")), true);
   assert.equal(sims.length, 0);
   assert.equal(skipped.preview.length, 3);
   assert.equal(skipped.preview.every((line) => line.skipped && line.skipReason === NO_DIRECT), true);
   assert.equal(skipped.message, NO_DIRECT);
   assert.equal(skipped.message?.includes("Zakup nie powiódł się"), false);
-  assert.equal(skipped.fetches.every((url) => url.startsWith("https://api.jup.ag/swap/v1/quote?")), true);
+  assert.equal(skipped.fetches.every((url) => url.startsWith("https://api.jup.ag/swap/v2/build?")), true);
+  assert.equal(skipped.fetches.some((url) => url.includes("swap/v1") || url.includes("onlyDirectRoutes")), false);
 
   const setupKey = Keypair.generate().publicKey.toBase58();
   const bodies = new Map<string, unknown>();
@@ -297,7 +317,6 @@ test("multi-hop routes are skipped and a direct route is still bought", async ()
     [KALSHI]: directPlan(KALSHI, 1),
     [ANDURIL]: directPlan(ANDURIL, 2),
   };
-  const mixedPosts: unknown[] = [];
   const mixed = await previewOwnerBuy({
     owner,
     config: owner,
@@ -310,14 +329,15 @@ test("multi-hop routes are skipped and a direct route is still bought", async ()
     sleep: async () => {},
     fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes("/swap-instructions")) {
-        const sent = JSON.parse(String(init?.body ?? "{}")) as { quoteResponse?: { outputMint?: string }; feeAccount?: string };
-        mixedPosts.push(sent);
-        assert.equal(sent.feeAccount, undefined);
-        assert.equal((sent as { wrapAndUnwrapSol?: boolean }).wrapAndUnwrapSol, false);
-        return jsonResponse(bodies.get(sent.quoteResponse?.outputMint ?? "") ?? {});
-      }
-      const mint = new URL(url).searchParams.get("outputMint") ?? ANTH;
+      assert.notEqual((init?.method ?? "GET").toUpperCase(), "POST");
+      assert.equal(init?.body, undefined);
+      const params = new URL(url).searchParams;
+      assert.equal(params.get("transactionVersion"), "0");
+      assert.equal(params.get("dynamicSwap"), "false");
+      assert.equal(params.get("onlyDirectRoutes"), null);
+      assert.equal(params.get("platformFeeBps"), null);
+      assert.equal(params.get("feeAccount"), null);
+      const mint = params.get("outputMint") ?? ANTH;
       const source = Keypair.generate().publicKey.toBase58();
       const takerDest = Keypair.generate().publicKey.toBase58();
       const accounts = swapAccounts(16, 1, source, 2, takerDest, [12, 13]);
@@ -326,14 +346,7 @@ test("multi-hop routes are skipped and a direct route is still bought", async ()
       const body = ixBody(mint, DISC.routeV2, accounts, setupKey);
       (body as { routePlan: unknown }).routePlan = plans[mint];
       bodies.set(mint, body);
-      return jsonResponse({
-        inputMint: USDC_MAINNET_MINT,
-        outputMint: mint,
-        inAmount: "1000000",
-        outAmount: "1000",
-        otherAmountThreshold: "900",
-        routePlan: plans[mint],
-      });
+      return jsonResponse(body);
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async (tx: VersionedTransaction) => {
@@ -347,7 +360,6 @@ test("multi-hop routes are skipped and a direct route is still bought", async ()
     send: async () => "sig",
     ataExists: { [ANTH]: true, [KALSHI]: true, [ANDURIL]: true },
   });
-  assert.equal(mixedPosts.length, 2);
   assert.equal(mixed.prepared?.legs.map((leg) => leg.mint).join(","), `${KALSHI},${ANDURIL}`);
   const skippedLine = mixed.preview.find((line) => line.mint === ANTH);
   assert.equal(skippedLine?.skipped, true);

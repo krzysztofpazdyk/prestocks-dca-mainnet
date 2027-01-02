@@ -80,6 +80,10 @@ export type KeeperRunResult = {
    * `user_not_migrated` and `owner_ata_missing` only. Anything else is dropped.
    */
   deferReason?: "user_not_migrated" | "owner_ata_missing";
+  /** Stored fee-terms version from the signed statement. `v2` or null. */
+  feeTermsVersion?: "v2" | null;
+  /** Auto-buy is on and the stored terms are not v2. One signature can record them. */
+  feeConsentRequired?: boolean;
   /** Last automatic attempt. Optional. Bad fields are dropped. */
   lastPass?: LastPass | null;
   /** Price-limit alerts. Mint to the rejected attempt. Empty when the keeper cleared them. */
@@ -119,6 +123,16 @@ export type KeeperPrefsPayload = {
 export type KeeperSignFn = (message: Uint8Array) => Promise<Uint8Array>;
 
 const SIWS_TTL_S = 300;
+/** Exact second statement line. Any other `fees:` value does not record v2. */
+export const FEE_TERMS_V2_LINE = "fees:v2 0.1% + network cost";
+
+/**
+ * One confirmation when auto-buy is already on and v2 consent is still missing.
+ * Disable and withdraw stay available; this flag does not gate them.
+ */
+export function showFeeConsentPrompt(enabled: boolean, feeConsentRequired: boolean): boolean {
+  return enabled === true && feeConsentRequired === true;
+}
 const NONCE_ERROR =
   "Could not fetch a one-time sign-in nonce. Nothing was signed.";
 
@@ -168,16 +182,25 @@ export function buildSiwsKeeperMessage(input: {
   action: string;
   nonce: string;
   nowMs?: number;
+  /**
+   * Second statement line. `enable` always sets this. `run` sets it only
+   * when that call turns auto-buy on.
+   */
+  feeTerms?: boolean;
 }): string {
   const domain = input.domain.trim().toLowerCase();
   const issuedMs = input.nowMs ?? Date.now();
   const issuedAt = siwsTimestamp(issuedMs);
   const expiration = siwsTimestamp(issuedMs + SIWS_TTL_S * 1000);
+  const statement = [`action:${input.action}`];
+  // `enable` always carries the v2 fee line. `run` carries it only when that
+  // call turns auto-buy on (`feeTerms`). Any other action stays a single line.
+  if (input.action === "enable" || input.feeTerms === true) statement.push(FEE_TERMS_V2_LINE);
   return [
     `${domain} wants you to sign in with your Solana account:`,
     input.address,
     "",
-    `action:${input.action}`,
+    ...statement,
     "",
     `URI: https://${domain}`,
     "Version: 1",
@@ -236,6 +259,7 @@ export async function signKeeperAuth(
   signMessage: KeeperSignFn,
   action: string,
   owner: string,
+  opts?: { feeTerms?: boolean },
 ): Promise<{ wallet: string; message: string; signature: string; owner: string }> {
   const nonce = await fetchKeeperNonce(owner);
   const message = buildSiwsKeeperMessage({
@@ -243,6 +267,7 @@ export async function signKeeperAuth(
     address: owner,
     action,
     nonce,
+    feeTerms: action === "enable" || opts?.feeTerms === true,
   });
   const sig = await signMessage(new TextEncoder().encode(message));
   return {
@@ -559,10 +584,13 @@ export async function keeperRun(
   force: boolean,
   owner: string,
   signMessage: KeeperSignFn,
+  opts?: { enablesAuto?: boolean },
 ): Promise<KeeperRunResult> {
   let auth;
   try {
-    auth = await signKeeperAuth(signMessage, "run", owner);
+    auth = await signKeeperAuth(signMessage, "run", owner, {
+      feeTerms: opts?.enablesAuto === true,
+    });
   } catch (err) {
     const failed = nonceFailure(err);
     if (failed) return failed;
@@ -793,6 +821,12 @@ async function withStatusRefresh(
         : action.enabled,
     signature: action.signature || fresh.signature,
     lastPass: fresh.lastPass ?? action.lastPass,
+    feeTermsVersion:
+      fresh.feeTermsVersion !== undefined ? fresh.feeTermsVersion : action.feeTermsVersion,
+    feeConsentRequired:
+      typeof fresh.feeConsentRequired === "boolean"
+        ? fresh.feeConsentRequired
+        : action.feeConsentRequired,
   };
 }
 
@@ -986,6 +1020,15 @@ function pickPublicStatus(data: KeeperRunResult): KeeperRunResult {
   if (deferRaw === "user_not_migrated" || deferRaw === "owner_ata_missing") {
     out.deferReason = deferRaw;
   }
+  const termsRaw = Object.prototype.hasOwnProperty.call(src, "feeTermsVersion")
+    ? src.feeTermsVersion
+    : src.fee_terms_version;
+  if (termsRaw === "v2") out.feeTermsVersion = "v2";
+  else if (termsRaw === null) out.feeTermsVersion = null;
+  const consentRaw = Object.prototype.hasOwnProperty.call(src, "feeConsentRequired")
+    ? src.feeConsentRequired
+    : src.fee_consent_required;
+  if (typeof consentRaw === "boolean") out.feeConsentRequired = consentRaw;
   const lastPass = parseLastPass(src.lastPass ?? src.last_pass);
   if (lastPass) out.lastPass = lastPass;
   if ("priceLimits" in src || "price_limits" in src) {

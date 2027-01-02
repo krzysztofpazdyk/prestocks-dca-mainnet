@@ -15,9 +15,9 @@ import { setNumberLocaleForTests } from "../lib/number-format";
 import { isVaultLowReason } from "../lib/vault-low-reason";
 
 const PL_HINT =
-  "Opłata za zakup = rzeczywisty koszt sieci Solana, zwykle poniżej 0,01 USD, maks. 0,10 USD.";
+  "Automatyczny zakup: 0,1% kupowanej kwoty + koszt sieci Solana (maks. 0,10 USD).";
 const EN_HINT =
-  "Purchase fee = the actual Solana network cost, usually under 0.01 USD, max 0.10 USD.";
+  "Automatic purchase: 0.1% of the amount bought + Solana network cost (max. 0.10 USD).";
 
 const settingsSrc = readFileSync(
   new URL("../components/SettingsView.tsx", import.meta.url),

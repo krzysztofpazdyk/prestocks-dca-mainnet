@@ -546,11 +546,11 @@ test("new copy exists in Polish and English", () => {
   }
   assert.match(
     pl,
-    /"settings\.serviceFee": "Opłata za zakup = rzeczywisty koszt sieci Solana, zwykle poniżej 0,01 USD, maks\. 0,10 USD\."/,
+    /"settings\.serviceFee": "Automatyczny zakup: 0,1% kupowanej kwoty \+ koszt sieci Solana \(maks\. 0,10 USD\)\."/,
   );
   assert.match(
     en,
-    /"settings\.serviceFee": "Purchase fee = the actual Solana network cost, usually under 0\.01 USD, max 0\.10 USD\."/,
+    /"settings\.serviceFee": "Automatic purchase: 0\.1% of the amount bought \+ Solana network cost \(max\. 0\.10 USD\)\."/,
   );
   assert.equal(src.includes("settings.serviceFeeEn"), false);
 });

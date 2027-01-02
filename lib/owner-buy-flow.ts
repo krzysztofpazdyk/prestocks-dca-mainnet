@@ -1,7 +1,7 @@
 /**
  * Build and preview one manual run, then sign it in a second step.
  * Preview never calls the wallet. Sign refreshes a quote older than 30s
- * with a new Metis V1 quote and swap-instructions call, plus a new blockhash.
+ * with a new Jupiter `/swap/v2/build` call, plus a new blockhash.
  * Send goes to the configured RPC, never to Jupiter execute.
  * Jupiter setup instructions are never added to the transaction.
  */
@@ -22,17 +22,14 @@ import { translate } from "@/lib/i18n";
 import { RUN_STATUS_PARTIAL } from "@/lib/mainnet-card";
 import {
   DEFAULT_CU_PRICE,
-  JUP_IX_URL,
   LEG_GAP_MS,
   MAX_ACCOUNT_STEPS,
   PACKET_LIMIT,
   QUOTE_MAX_AGE_MS,
   assembleOwnerBuy,
   buyPreviewLine,
-  jupQuoteUrl,
-  jupSwapIxBody,
+  jupBuildUrl,
   mapBuyError,
-  mergeQuoteAndSwap,
   parseJupBuild,
   planManualBuy,
   planManualRetry,
@@ -168,7 +165,7 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 /**
- * Quote, then swap-instructions. A hop that is not USDC → the target mint
+ * One `GET /swap/v2/build`. A hop that is not USDC → the target mint
  * is refused before any instruction is built. setupInstructions stay in the
  * JSON and are not returned.
  */
@@ -177,10 +174,7 @@ async function readDirectBuild(
     url: string;
     fetchImpl: typeof fetch;
     expect: { outputMint: string; amount: bigint };
-    userPublicKey: string;
-    destinationTokenAccount: string;
     locale: "pl" | "en";
-    onIxUrl: (url: string) => void;
   },
 ): Promise<JupBuild> {
   let response: Response;
@@ -189,33 +183,14 @@ async function readDirectBuild(
   } catch {
     throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
   }
-  const quote = await readJson(response);
-  const plan = quote && typeof quote === "object" ? (quote as { routePlan?: unknown }).routePlan : undefined;
+  const body = await readJson(response);
+  const plan = body && typeof body === "object" ? (body as { routePlan?: unknown }).routePlan : undefined;
   if (!response.ok) {
-    if (quoteHasNoRoute(quote)) throw noDirect(args.locale);
+    if (quoteHasNoRoute(body)) throw noDirect(args.locale);
     throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
   }
   if (!routePlanIsDirect(plan, args.expect.outputMint)) throw noDirect(args.locale);
-  args.onIxUrl(JUP_IX_URL);
-  let ixResponse: Response;
-  try {
-    ixResponse = await args.fetchImpl(JUP_IX_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify(
-        jupSwapIxBody({
-          quoteResponse: quote,
-          userPublicKey: args.userPublicKey,
-          destinationTokenAccount: args.destinationTokenAccount,
-        }),
-      ),
-    });
-  } catch {
-    throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
-  }
-  if (!ixResponse.ok) throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
-  const ix = await readJson(ixResponse);
-  return parseJupBuild(mergeQuoteAndSwap(quote, ix), args.expect);
+  return parseJupBuild(body, args.expect);
 }
 
 export function ataOnlyTx(owner: PublicKey, mint: string, blockhash: string): VersionedTransaction {
@@ -594,21 +569,20 @@ function makeLoader(
     const taker = deps.userConfig.toBase58();
     let chosen: ChosenLeg | null = null;
     for (const maxAccounts of MAX_ACCOUNT_STEPS) {
-      const url = jupQuoteUrl({
+      const url = jupBuildUrl({
         outputMint: mint,
         amount: plan.usdcRaw,
         slippageBps: plan.slippageBps,
         maxAccounts,
+        taker,
+        destinationTokenAccount: destination,
       });
       fetches.push(url);
       const quoted = await readDirectBuild({
         url,
         fetchImpl: callJup,
         expect: { outputMint: mint, amount: plan.usdcRaw },
-        userPublicKey: taker,
-        destinationTokenAccount: destination,
         locale,
-        onIxUrl: (ixUrl) => fetches.push(ixUrl),
       });
       const build = await withLookupTables(quoted, deps);
       const hash = await blockhash();
