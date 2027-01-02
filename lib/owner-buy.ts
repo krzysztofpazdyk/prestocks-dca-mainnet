@@ -7,7 +7,10 @@
 
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
+  TOKEN_2022_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
+  getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
 import {
   AddressLookupTableAccount,
@@ -61,6 +64,8 @@ export const MAX_BYTES_STEPS = [850, 750, 650] as const;
 /** Account cap for the V2 build. A smaller cap is only a size retry. */
 export const MAX_ACCOUNT_STEPS = [40, 32, 24] as const;
 export const PACKET_LIMIT = 1232;
+/** Static keys plus accounts loaded from lookup tables. Indirect routes only. */
+export const MAX_TX_ACCOUNTS = 64;
 export const QUOTE_MAX_AGE_MS = 30_000;
 export const LEG_GAP_MS = 2_000;
 export const DEFAULT_SLIPPAGE_BPS = 50;
@@ -401,16 +406,16 @@ function discEquals(data: Uint8Array, disc: Uint8Array): boolean {
   return true;
 }
 
-const ROUTE_LAYOUTS: { disc: Uint8Array; source: number; destination: number }[] = [
-  { disc: DISC_ROUTE_V2, source: 1, destination: 2 },
-  { disc: DISC_SHARED_ACCOUNTS_ROUTE_V2, source: 2, destination: 5 },
-  { disc: DISC_ROUTE, source: 2, destination: 3 },
-  { disc: DISC_SHARED_ACCOUNTS_ROUTE, source: 3, destination: 6 },
+const ROUTE_LAYOUTS: { disc: Uint8Array; source: number; destination: number; shared: boolean }[] = [
+  { disc: DISC_ROUTE_V2, source: 1, destination: 2, shared: false },
+  { disc: DISC_SHARED_ACCOUNTS_ROUTE_V2, source: 2, destination: 5, shared: true },
+  { disc: DISC_ROUTE, source: 2, destination: 3, shared: false },
+  { disc: DISC_SHARED_ACCOUNTS_ROUTE, source: 3, destination: 6, shared: false },
 ];
 
-export function routeLayout(data: Uint8Array): { source: number; destination: number } {
+export function routeLayout(data: Uint8Array): { source: number; destination: number; shared: boolean } {
   for (const row of ROUTE_LAYOUTS) {
-    if (discEquals(data, row.disc)) return { source: row.source, destination: row.destination };
+    if (discEquals(data, row.disc)) return { source: row.source, destination: row.destination, shared: row.shared };
   }
   throw new OwnerBuyError("route", "Unsupported swap instruction");
 }
@@ -429,7 +434,128 @@ function mintEquals(value: unknown, mint: string): boolean {
   }
 }
 
-/** Every hop is USDC → the target mint. A split across pools of that pair is still direct. */
+/**
+ * A manual buy accepts a connected route from USDC to the bought mint.
+ * Direct, split, and indirect routes pass. Hops are the longest path, so
+ * parallel pools of one pair count as one hop. More than 3 hops is rejected.
+ */
+export const MAX_BUY_HOPS = 3;
+
+const WSOL_MINT = "So11111111111111111111111111111111111111112";
+const USDT_MINT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+const TOKEN_ACCOUNT_LEN = 165;
+const ATA_PROGRAM = ASSOCIATED_TOKEN_PROGRAM_ID.toBase58();
+const TOKEN_PROGRAM = TOKEN_PROGRAM_ID.toBase58();
+const TOKEN_2022_PROGRAM = TOKEN_2022_PROGRAM_ID.toBase58();
+
+export type BuyRoute =
+  | { ok: true; direct: boolean; hops: number; mints: string[] }
+  | { ok: false; reason: "bad_jupiter_ix" | "mint" };
+
+export type AccountView = { owner: string; data: Uint8Array } | null;
+
+function canonicalAddress(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0) return null;
+  try {
+    return new PublicKey(value).toBase58();
+  } catch {
+    return null;
+  }
+}
+
+function linkMint(map: Map<string, Set<string>>, from: string, to: string): void {
+  let set = map.get(from);
+  if (!set) {
+    set = new Set();
+    map.set(from, set);
+  }
+  set.add(to);
+}
+
+/** Connected USDC → bought mint, at most 3 hops. A wrong final mint is `mint`. */
+export function validateBuyRoute(routePlan: unknown, outputMint: string): BuyRoute {
+  const target = canonicalAddress(outputMint);
+  const usdc = canonicalAddress(USDC_MAINNET_MINT);
+  if (!target || !usdc || !Array.isArray(routePlan) || routePlan.length === 0) {
+    return { ok: false, reason: "bad_jupiter_ix" };
+  }
+  const edges: { from: string; to: string }[] = [];
+  const next = new Map<string, Set<string>>();
+  const prev = new Map<string, Set<string>>();
+  for (const step of routePlan) {
+    const info = step && typeof step === "object" ? (step as { swapInfo?: unknown }).swapInfo : undefined;
+    const row = info && typeof info === "object" ? (info as Record<string, unknown>) : null;
+    const from = row ? canonicalAddress(row.inputMint) : null;
+    const to = row ? canonicalAddress(row.outputMint) : null;
+    if (!from || !to || from === to || from === target) return { ok: false, reason: "bad_jupiter_ix" };
+    edges.push({ from, to });
+    linkMint(next, from, to);
+    linkMint(prev, to, from);
+  }
+  const color = new Map<string, number>();
+  const cyclic = (node: string): boolean => {
+    const state = color.get(node) ?? 0;
+    if (state === 1) return true;
+    if (state === 2) return false;
+    color.set(node, 1);
+    for (const hop of next.get(node) ?? []) {
+      if (cyclic(hop)) return true;
+    }
+    color.set(node, 2);
+    return false;
+  };
+  for (const node of next.keys()) {
+    if (cyclic(node)) return { ok: false, reason: "bad_jupiter_ix" };
+  }
+  const sinks = new Set<string>();
+  for (const edge of edges) {
+    if ((next.get(edge.to)?.size ?? 0) === 0) sinks.add(edge.to);
+  }
+  if (sinks.size !== 1 || !sinks.has(target)) return { ok: false, reason: "mint" };
+  const fromUsdc = new Set<string>();
+  const forward = [usdc];
+  while (forward.length > 0) {
+    const node = forward.pop();
+    if (!node || fromUsdc.has(node)) continue;
+    fromUsdc.add(node);
+    for (const hop of next.get(node) ?? []) forward.push(hop);
+  }
+  const toTarget = new Set<string>([target]);
+  const back = [target];
+  while (back.length > 0) {
+    const node = back.pop();
+    if (!node) continue;
+    for (const src of prev.get(node) ?? []) {
+      if (toTarget.has(src)) continue;
+      toTarget.add(src);
+      back.push(src);
+    }
+  }
+  if (!fromUsdc.has(target)) return { ok: false, reason: "bad_jupiter_ix" };
+  for (const edge of edges) {
+    if (!fromUsdc.has(edge.from) || !toTarget.has(edge.to)) return { ok: false, reason: "bad_jupiter_ix" };
+  }
+  const memo = new Map<string, number>();
+  const longest = (node: string): number => {
+    if (node === target) return 0;
+    const seen = memo.get(node);
+    if (seen != null) return seen;
+    let best = -1;
+    memo.set(node, -1);
+    for (const hop of next.get(node) ?? []) {
+      const tail = longest(hop);
+      if (tail >= 0) best = Math.max(best, tail + 1);
+    }
+    memo.set(node, best);
+    return best;
+  };
+  const hops = longest(usdc);
+  if (!Number.isInteger(hops) || hops < 1 || hops > MAX_BUY_HOPS) return { ok: false, reason: "bad_jupiter_ix" };
+  const direct = edges.every((edge) => edge.from === usdc && edge.to === target);
+  return { ok: true, direct, hops, mints: routeMintsOf(routePlan, outputMint) };
+}
+
+/** True when every step is USDC → the target mint. Several pools of that pair still count. */
 export function routePlanIsDirect(routePlan: unknown, outputMint: string): boolean {
   if (!Array.isArray(routePlan) || routePlan.length === 0) return false;
   for (const step of routePlan) {
@@ -440,6 +566,187 @@ export function routePlanIsDirect(routePlan: unknown, outputMint: string): boole
     if (!mintEquals(row.outputMint, outputMint)) return false;
   }
   return true;
+}
+
+export function routeMintsOf(routePlan: unknown, outputMint: string): string[] {
+  const set = new Set<string>();
+  const add = (value: unknown) => {
+    const id = canonicalAddress(value);
+    if (id) set.add(id);
+  };
+  add(USDC_MAINNET_MINT);
+  add(WSOL_MINT);
+  add(USDT_MINT);
+  add(outputMint);
+  if (Array.isArray(routePlan)) {
+    for (const step of routePlan) {
+      const info = step && typeof step === "object" ? (step as { swapInfo?: unknown }).swapInfo : undefined;
+      if (!info || typeof info !== "object") continue;
+      const row = info as Record<string, unknown>;
+      add(row.inputMint);
+      add(row.outputMint);
+    }
+  }
+  return [...set];
+}
+
+export function derivedAtaSet(owners: readonly string[], mints: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  const programs = [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID];
+  for (const owner of owners) {
+    const ownerKey = canonicalAddress(owner);
+    if (!ownerKey) continue;
+    for (const mint of mints) {
+      const mintKey = canonicalAddress(mint);
+      if (!mintKey) continue;
+      for (const program of programs) {
+        out.add(
+          getAssociatedTokenAddressSync(
+            new PublicKey(mintKey),
+            new PublicKey(ownerKey),
+            true,
+            program,
+            ASSOCIATED_TOKEN_PROGRAM_ID,
+          ).toBase58(),
+        );
+      }
+    }
+  }
+  return out;
+}
+
+/** After substitution, a taker ATA for a route mint is still the taker's account. */
+export function hasTakerTokenAccount(
+  accounts: readonly { pubkey: string }[],
+  taker: string,
+  mints: readonly string[],
+): boolean {
+  const forbidden = derivedAtaSet([taker], mints);
+  return accounts.some((row) => {
+    const id = canonicalAddress(row.pubkey);
+    return id != null && forbidden.has(id);
+  });
+}
+
+/** Every setup instruction must be the associated-token program. Null means none. */
+export function setupIsAtaOnly(list: unknown): boolean {
+  if (list == null) return true;
+  if (!Array.isArray(list)) return false;
+  return list.every((ix) => {
+    if (!ix || typeof ix !== "object") return false;
+    return canonicalAddress((ix as { programId?: unknown }).programId) === ATA_PROGRAM;
+  });
+}
+
+/** Indirect builds must not carry cleanup, tips, or other instructions. */
+export function indirectExtrasRejected(body: unknown): boolean {
+  if (!body || typeof body !== "object") return true;
+  const row = body as Record<string, unknown>;
+  const other = row.otherInstructions;
+  if (other != null && (!Array.isArray(other) || other.length > 0)) return true;
+  if (row.cleanupInstruction != null) return true;
+  if (row.tipInstruction != null) return true;
+  return false;
+}
+
+export function jupSharedAmmUnsupported(status: number, body: unknown): boolean {
+  if (status !== 400 || !body || typeof body !== "object") return false;
+  const row = body as Record<string, unknown>;
+  const blob = `${row.error ?? ""} ${row.message ?? ""}`;
+  return /simple amms are not supported with shared accounts/i.test(blob);
+}
+
+function readU32LE(data: Uint8Array, offset: number): number {
+  return data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24);
+}
+
+function tokenControl(data: Uint8Array): { authority: string | null; delegate: string | null; closeAuthority: string | null } | null {
+  if (data.length < TOKEN_ACCOUNT_LEN) return null;
+  if (data.length > TOKEN_ACCOUNT_LEN && data[TOKEN_ACCOUNT_LEN] !== 2) return null;
+  let authority: string | null;
+  try {
+    authority = new PublicKey(data.subarray(32, 64)).toBase58();
+  } catch {
+    return null;
+  }
+  let delegate: string | null = null;
+  if (readU32LE(data, 72) === 1) {
+    try {
+      delegate = new PublicKey(data.subarray(76, 108)).toBase58();
+    } catch {
+      return null;
+    }
+  }
+  let closeAuthority: string | null = null;
+  if (readU32LE(data, 129) === 1) {
+    try {
+      closeAuthority = new PublicKey(data.subarray(133, 165)).toBase58();
+    } catch {
+      return null;
+    }
+  }
+  return { authority, delegate, closeAuthority };
+}
+
+function nonTokenAccount(pubkey: string, mints: Set<string>, sharedAuthority: string | null): boolean {
+  if (
+    pubkey === SystemProgram.programId.toBase58() ||
+    pubkey === TOKEN_PROGRAM ||
+    pubkey === TOKEN_2022_PROGRAM ||
+    pubkey === ATA_PROGRAM ||
+    pubkey === JUPITER_V6 ||
+    pubkey === ComputeBudgetProgram.programId.toBase58() ||
+    pubkey === sharedAuthority
+  ) {
+    return true;
+  }
+  if (mints.has(pubkey)) return true;
+  return pubkey.startsWith("Sysvar");
+}
+
+/**
+ * Indirect balances may stay only in Jupiter or DEX accounts.
+ * The vault USDC source and the owner ATA of the bought mint are the exceptions.
+ */
+export function indirectCustodyIssue(args: {
+  accounts: readonly JupAccount[];
+  shared: boolean;
+  mints: readonly string[];
+  protectedOwners: readonly string[];
+  permitted: readonly string[];
+  infos: ReadonlyMap<string, AccountView>;
+}): "ok" | "no_direct_route" {
+  const protectedSet = new Set(
+    args.protectedOwners.map((id) => canonicalAddress(id)).filter((id): id is string => id != null),
+  );
+  const permitted = new Set(
+    args.permitted.map((id) => canonicalAddress(id)).filter((id): id is string => id != null),
+  );
+  const forbidden = derivedAtaSet([...protectedSet], args.mints);
+  for (const id of permitted) forbidden.delete(id);
+  for (const row of args.accounts) {
+    const pubkey = canonicalAddress(row.pubkey);
+    if (pubkey && forbidden.has(pubkey)) return "no_direct_route";
+  }
+  const mintSet = new Set(args.mints.map((mint) => canonicalAddress(mint)).filter((id): id is string => id != null));
+  const sharedAuthority = args.shared && args.accounts[0] ? canonicalAddress(args.accounts[0].pubkey) : null;
+  for (const row of args.accounts) {
+    if (!row.isWritable) continue;
+    const pubkey = canonicalAddress(row.pubkey);
+    if (!pubkey || permitted.has(pubkey)) continue;
+    const info = args.infos.get(pubkey) ?? null;
+    if (args.shared && !info && !nonTokenAccount(pubkey, mintSet, sharedAuthority)) return "no_direct_route";
+    if (!info) continue;
+    const program = canonicalAddress(info.owner);
+    if (program !== TOKEN_PROGRAM && program !== TOKEN_2022_PROGRAM) continue;
+    const control = tokenControl(info.data);
+    if (!control) continue;
+    const controllers = [control.authority, control.delegate, control.closeAuthority].filter(
+      (id): id is string => id != null,
+    );
+    if (controllers.some((id) => protectedSet.has(id))) return "no_direct_route";
+  }
+  return "ok";
 }
 
 export function quoteHasNoRoute(body: unknown): boolean {
@@ -469,6 +776,8 @@ export function jupBuildUrl(args: {
   maxAccounts: number;
   taker: string;
   destinationTokenAccount: string;
+  /** Set only on the shared-account alternative. The first request omits it. */
+  useSharedAccounts?: boolean;
 }): string {
   const q = new URLSearchParams({
     inputMint: args.inputMint ?? USDC_MAINNET_MINT,
@@ -482,6 +791,7 @@ export function jupBuildUrl(args: {
     transactionVersion: "0",
     dynamicSwap: "false",
   });
+  if (args.useSharedAccounts === true) q.set("useSharedAccounts", "true");
   return `${JUP_BUILD_URL}?${q.toString()}`;
 }
 
@@ -733,6 +1043,16 @@ export function assembleOwnerBuy(input: AssembleInput): VersionedTransaction {
 
 export function txPacketBytes(tx: VersionedTransaction): number {
   return tx.serialize().length;
+}
+
+/** Static account keys plus every account loaded from a lookup table. */
+export function transactionAccountCount(tx: VersionedTransaction): number {
+  const message = tx.message;
+  let loaded = 0;
+  for (const lookup of message.addressTableLookups) {
+    loaded += lookup.writableIndexes.length + lookup.readonlyIndexes.length;
+  }
+  return message.staticAccountKeys.length + loaded;
 }
 
 export type BuyPreviewLine = {

@@ -16,6 +16,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { ataFor, tokenProgramIdForMint } from "@/lib/ata";
+import { PROGRAM_CONFIG_DISC } from "@/lib/beta-limits";
 import { PRICE_REF_RENT_LAMPORTS } from "@/lib/rent-quote";
 import { PRICE_UNAVAILABLE_EN, PRICE_UNAVAILABLE_PL } from "@/lib/disclosures";
 import { translate } from "@/lib/i18n";
@@ -24,21 +25,32 @@ import {
   DEFAULT_CU_PRICE,
   LEG_GAP_MS,
   MAX_ACCOUNT_STEPS,
+  MAX_TX_ACCOUNTS,
   PACKET_LIMIT,
   QUOTE_MAX_AGE_MS,
   assembleOwnerBuy,
   buyPreviewLine,
+  hasTakerTokenAccount,
+  indirectCustodyIssue,
+  indirectExtrasRejected,
   jupBuildUrl,
+  jupSharedAmmUnsupported,
   mapBuyError,
   parseJupBuild,
   planManualBuy,
   planManualRetry,
   quoteHasNoRoute,
-  routePlanIsDirect,
+  rewriteSwapAccounts,
+  routeLayout,
+  setupIsAtaOnly,
   skippedBuyPreview,
+  transactionAccountCount,
   txPacketBytes,
+  validateBuyRoute,
+  type AccountView,
   type BuyPlan,
   type BuyPreviewLine,
+  type JupAccount,
   type JupBuild,
   type RunSnap,
   OwnerBuyError,
@@ -119,6 +131,11 @@ export type OwnerBuyDeps = {
   fetchImpl?: typeof fetch;
   /** Read lookup-table contents when Jupiter did not inline them. No transaction. */
   loadLookupTables?: (addresses: string[]) => Promise<Record<string, string[]>>;
+  /**
+   * Read-only account bodies for an indirect route. One call is one batched read.
+   * A missing or failed lookup rejects the indirect route before signing.
+   */
+  loadAccounts?: (addresses: readonly string[]) => Promise<readonly AccountView[]>;
   blockhash?: () => Promise<string>;
   simulate?: (
     tx: VersionedTransaction,
@@ -164,19 +181,47 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
+const KEEPER_ACCOUNT_OFFSET = 40;
+
+type QuotedBuy = {
+  build: JupBuild;
+  direct: boolean;
+  shared: boolean;
+  mints: string[];
+  accounts: JupAccount[];
+};
+
+/** Keeper pubkey from ProgramConfig. Discriminator, then authority, then keeper. */
+export function keeperFromProgramConfig(data: Uint8Array | null | undefined): PublicKey | null {
+  if (!data || data.length < KEEPER_ACCOUNT_OFFSET + 32) return null;
+  for (let i = 0; i < PROGRAM_CONFIG_DISC.length; i++) {
+    if (data[i] !== PROGRAM_CONFIG_DISC[i]) return null;
+  }
+  try {
+    return new PublicKey(data.subarray(KEEPER_ACCOUNT_OFFSET, KEEPER_ACCOUNT_OFFSET + 32));
+  } catch {
+    return null;
+  }
+}
+
+function rpcDown(locale: "pl" | "en"): OwnerBuyError {
+  return new OwnerBuyError("rpc", translate(locale, "tx.err.rpcDown", { detail: "" }));
+}
+
 /**
- * One `GET /swap/v2/build`. A hop that is not USDC → the target mint
- * is refused before any instruction is built. setupInstructions stay in the
- * JSON and are not returned.
+ * One `GET /swap/v2/build`. A connected route from USDC to the bought mint
+ * is accepted, direct or indirect, with at most 3 hops. An indirect route is
+ * checked before anything is signed. setupInstructions are not executed.
  */
-async function readDirectBuild(
-  args: {
-    url: string;
-    fetchImpl: typeof fetch;
-    expect: { outputMint: string; amount: bigint };
-    locale: "pl" | "en";
-  },
-): Promise<JupBuild> {
+async function readSwapBuild(args: {
+  url: string;
+  fetchImpl: typeof fetch;
+  expect: { outputMint: string; amount: bigint };
+  locale: "pl" | "en";
+  vault: PublicKey;
+  destination: PublicKey;
+  useShared: boolean;
+}): Promise<QuotedBuy> {
   let response: Response;
   try {
     response = await args.fetchImpl(args.url, { method: "GET" });
@@ -186,11 +231,31 @@ async function readDirectBuild(
   const body = await readJson(response);
   const plan = body && typeof body === "object" ? (body as { routePlan?: unknown }).routePlan : undefined;
   if (!response.ok) {
+    if (args.useShared && jupSharedAmmUnsupported(response.status, body)) {
+      throw new OwnerBuyError("simple_amm", "Simple AMMs are not supported with shared accounts");
+    }
     if (quoteHasNoRoute(body)) throw noDirect(args.locale);
     throw new OwnerBuyError("JupiterUnavailable", PRICE_UNAVAILABLE_PL);
   }
-  if (!routePlanIsDirect(plan, args.expect.outputMint)) throw noDirect(args.locale);
-  return parseJupBuild(body, args.expect);
+  if (quoteHasNoRoute(body) || !Array.isArray(plan) || plan.length === 0) throw noDirect(args.locale);
+  const build = parseJupBuild(body, args.expect);
+  const route = validateBuyRoute(plan, args.expect.outputMint);
+  if (!route.ok) {
+    if (route.reason === "mint") throw new OwnerBuyError("mint", "Unexpected output mint");
+    throw new OwnerBuyError("route", "Unsupported swap instruction");
+  }
+  if (!route.direct) {
+    const setup = body && typeof body === "object" ? (body as { setupInstructions?: unknown }).setupInstructions : undefined;
+    if (!setupIsAtaOnly(setup)) throw noDirect(args.locale);
+    if (indirectExtrasRejected(body)) throw new OwnerBuyError("route", "Unsupported swap instruction");
+  }
+  return {
+    build,
+    direct: route.direct,
+    shared: routeLayout(build.data).shared,
+    mints: route.mints,
+    accounts: rewriteSwapAccounts(build, args.vault, args.destination),
+  };
 }
 
 export function ataOnlyTx(owner: PublicKey, mint: string, blockhash: string): VersionedTransaction {
@@ -518,12 +583,64 @@ function orderedPreview(prepared: PreparedLeg[], skipped: BuyPreviewLine[]): Buy
 }
 
 /** A message that cannot be serialized is over the packet limit, not an RPC failure. */
-function packetFits(tx: VersionedTransaction): boolean {
+function packetFits(tx: VersionedTransaction, limitAccounts: boolean): boolean {
   try {
-    return txPacketBytes(tx) <= PACKET_LIMIT;
+    if (txPacketBytes(tx) > PACKET_LIMIT) return false;
   } catch {
     return false;
   }
+  if (limitAccounts && transactionAccountCount(tx) > MAX_TX_ACCOUNTS) return false;
+  return true;
+}
+
+async function assertIndirectCustody(
+  deps: OwnerBuyDeps,
+  quoted: QuotedBuy,
+  destination: PublicKey,
+  locale: "pl" | "en",
+): Promise<void> {
+  if (!deps.loadAccounts) throw rpcDown(locale);
+  const writable: string[] = [];
+  const seen = new Set<string>();
+  for (const row of quoted.accounts) {
+    if (!row.isWritable) continue;
+    let id: string;
+    try {
+      id = new PublicKey(row.pubkey).toBase58();
+    } catch {
+      throw rpcDown(locale);
+    }
+    if (seen.has(id)) continue;
+    seen.add(id);
+    writable.push(id);
+  }
+  const config = deps.config.toBase58();
+  const keys = seen.has(config) ? writable : [config, ...writable];
+  let fetched: readonly AccountView[];
+  try {
+    fetched = await deps.loadAccounts(keys);
+  } catch {
+    throw rpcDown(locale);
+  }
+  if (!Array.isArray(fetched) || fetched.length !== keys.length) throw rpcDown(locale);
+  const infos = new Map<string, AccountView>();
+  keys.forEach((key, index) => infos.set(key, fetched[index] ?? null));
+  const keeper = keeperFromProgramConfig(infos.get(config)?.data);
+  if (!keeper) throw rpcDown(locale);
+  const issue = indirectCustodyIssue({
+    accounts: quoted.accounts,
+    shared: quoted.shared,
+    mints: quoted.mints,
+    protectedOwners: [
+      deps.owner.toBase58(),
+      deps.userConfig.toBase58(),
+      deps.vault.toBase58(),
+      keeper.toBase58(),
+    ],
+    permitted: [deps.vault.toBase58(), destination.toBase58()],
+    infos,
+  });
+  if (issue !== "ok") throw noDirect(locale);
 }
 
 async function withLookupTables(build: JupBuild, deps: OwnerBuyDeps): Promise<JupBuild> {
@@ -563,12 +680,14 @@ function makeLoader(
     mint: string,
     opts?: { forceAtaExists?: boolean },
   ): Promise<PreparedLeg> {
-    const destination = ataFor(deps.owner, mint).toBase58();
+    const destinationKey = ataFor(deps.owner, mint);
+    const destination = destinationKey.toBase58();
     const started = now();
     const missingAta = opts?.forceAtaExists ? false : deps.ataExists?.[mint] === false;
     const taker = deps.userConfig.toBase58();
+    let preserveShared = false;
     let chosen: ChosenLeg | null = null;
-    for (const maxAccounts of MAX_ACCOUNT_STEPS) {
+    const requestRoute = async (maxAccounts: number, useShared: boolean): Promise<{ quoted: QuotedBuy; useShared: boolean }> => {
       const url = jupBuildUrl({
         outputMint: mint,
         amount: plan.usdcRaw,
@@ -576,16 +695,65 @@ function makeLoader(
         maxAccounts,
         taker,
         destinationTokenAccount: destination,
+        useSharedAccounts: useShared ? true : undefined,
       });
       fetches.push(url);
-      const quoted = await readDirectBuild({
+      const quoted = await readSwapBuild({
         url,
         fetchImpl: callJup,
         expect: { outputMint: mint, amount: plan.usdcRaw },
         locale,
+        vault: deps.vault,
+        destination: destinationKey,
+        useShared,
       });
-      const build = await withLookupTables(quoted, deps);
+      if (quoted.direct) return { quoted, useShared };
+      if (hasTakerTokenAccount(quoted.accounts, taker, quoted.mints)) {
+        if (useShared) throw noDirect(locale);
+        const altUrl = jupBuildUrl({
+          outputMint: mint,
+          amount: plan.usdcRaw,
+          slippageBps: plan.slippageBps,
+          maxAccounts,
+          taker,
+          destinationTokenAccount: destination,
+          useSharedAccounts: true,
+        });
+        fetches.push(altUrl);
+        const alternative = await readSwapBuild({
+          url: altUrl,
+          fetchImpl: callJup,
+          expect: { outputMint: mint, amount: plan.usdcRaw },
+          locale,
+          vault: deps.vault,
+          destination: destinationKey,
+          useShared: true,
+        });
+        if (!alternative.direct && hasTakerTokenAccount(alternative.accounts, taker, alternative.mints)) {
+          throw noDirect(locale);
+        }
+        if (!alternative.direct) await assertIndirectCustody(deps, alternative, destinationKey, locale);
+        return { quoted: alternative, useShared: true };
+      }
+      await assertIndirectCustody(deps, quoted, destinationKey, locale);
+      return { quoted, useShared };
+    };
+    for (const maxAccounts of MAX_ACCOUNT_STEPS) {
+      let quoted: QuotedBuy;
+      try {
+        const loaded = await requestRoute(maxAccounts, preserveShared);
+        quoted = loaded.quoted;
+        if (loaded.useShared) preserveShared = true;
+      } catch (err) {
+        if (err instanceof OwnerBuyError && err.code === "simple_amm") {
+          preserveShared = true;
+          continue;
+        }
+        throw err;
+      }
+      const build = await withLookupTables(quoted.build, deps);
       const hash = await blockhash();
+      const limitAccounts = !quoted.direct;
       const base = {
         owner: deps.owner,
         config: deps.config,
@@ -605,7 +773,7 @@ function makeLoader(
       if (!missingAta) {
         try {
           const bare = assembleOwnerBuy({ ...base, createAta: false });
-          if (packetFits(bare)) {
+          if (packetFits(bare, limitAccounts)) {
             chosen = { build, tx: bare, ataTx: null, ataFirst: false };
             break;
           }
@@ -620,14 +788,14 @@ function makeLoader(
       } catch {
         withAta = null;
       }
-      if (withAta && packetFits(withAta)) {
+      if (withAta && packetFits(withAta, limitAccounts)) {
         chosen = { build, tx: withAta, ataTx: null, ataFirst: false };
         break;
       }
       try {
         const bare = assembleOwnerBuy({ ...base, createAta: false });
         const ataTx = ataOnlyTx(deps.owner, mint, hash);
-        if (packetFits(bare) && packetFits(ataTx)) {
+        if (packetFits(bare, limitAccounts) && packetFits(ataTx, false)) {
           // Do not simulate the buy until the ATA exists. The bare packet is not sent.
           chosen = { build, tx: bare, ataTx, ataFirst: true };
           break;

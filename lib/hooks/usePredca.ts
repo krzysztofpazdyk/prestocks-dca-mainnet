@@ -3070,6 +3070,12 @@ function usePredcaImpl() {
         }
         return out;
       },
+      loadAccounts: async (addresses: readonly string[]) => {
+        const infos = await connection.getMultipleAccountsInfo(addresses.map((address) => new PublicKey(address)));
+        return infos.map((info) =>
+          info ? { owner: info.owner.toBase58(), data: Uint8Array.from(info.data) } : null,
+        );
+      },
     };
   }
 

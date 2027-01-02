@@ -253,15 +253,10 @@ test("synthetic V2 and V1 shared-account layouts rewrite hidden copies", () => {
   }
 });
 
-test("multi-hop routes are skipped and a direct route is still bought", async () => {
+test("a missing Jupiter route is skipped and a direct route is still bought", async () => {
   const owner = Keypair.generate().publicKey;
   const posts: string[] = [];
   const sims: string[] = [];
-  const hops: Record<string, ReturnType<typeof hopPlan> | ReturnType<typeof directPlan>> = {
-    [POLY]: hopPlan(POLY, SOL),
-    [SPACEX]: hopPlan(SPACEX, USDT),
-    [OPENAI]: hopPlan(OPENAI, SOL),
-  };
   const skipped = await previewOwnerBuy({
     owner,
     config: owner,
@@ -285,7 +280,7 @@ test("multi-hop routes are skipped and a direct route is still bought", async ()
         inAmount: "1000000",
         outAmount: "10",
         otherAmountThreshold: "9",
-        routePlan: hops[mint],
+        routePlan: [],
         transactionVersion: 0,
       });
     }) as typeof fetch,
