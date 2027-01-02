@@ -5,11 +5,12 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import test from "node:test";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, TransactionMessage } from "@solana/web3.js";
 import { feeUsdFromRaw, formatFeeAmount, historyFeeLabel } from "../lib/fee-display";
 import { FEE_DISCLOSURE_EN, FEE_DISCLOSURE_PL, PRICE_UNAVAILABLE_PL } from "../lib/disclosures";
 import { entryToRunRecord, type HistoryEntry } from "../lib/history-entry";
 import { foldBuyLegEntries } from "../lib/history-events";
+import { PROGRAM_CONFIG_DISC } from "../lib/beta-limits";
 import { translate } from "../lib/i18n";
 import {
   FEE_TERMS_V2_LINE,
@@ -357,7 +358,7 @@ test("manual buy preview keeps the 1% transfer sentence and omits the 0.1% commi
   assert.match(disclosures, /1% fee on every transfer/);
 });
 
-test("one direct pool and two direct pools pass; a USDC → SPCXx → SPACEX hop does not", async () => {
+test("one direct pool and two direct pools pass; a USDC → SPCXx → SPACEX hop is prepared", async () => {
   const recorded = readJson("./fixtures/jup-v2-kalshi-route.json");
   assert.equal("transactionVersion" in recorded, false);
   const kalshi = String(recorded.outputMint);
@@ -379,12 +380,20 @@ test("one direct pool and two direct pools pass; a USDC → SPCXx → SPACEX hop
   const hop = readJson("./fixtures/jup-v2-spacex-hop.json");
   assert.equal(routePlanIsDirect(hop.routePlan, SPACEX), false);
   const owner = Keypair.generate().publicKey;
+  const userConfig = Keypair.generate().publicKey;
+  const vault = Keypair.generate().publicKey;
+  const config = Keypair.generate().publicKey;
+  const keeper = Keypair.generate().publicKey;
+  const configData = new Uint8Array(117);
+  configData.set(PROGRAM_CONFIG_DISC, 0);
+  configData.set(keeper.toBytes(), 40);
   const methods: string[] = [];
+  let signed = 0;
   const result = await previewOwnerBuy({
     owner,
-    config: owner,
-    userConfig: owner,
-    vault: owner,
+    config,
+    userConfig,
+    vault,
     programId: PROGRAM,
     card: snap({ legsDone: 0b110, runMints: [SPACEX, ANTH, OPENAI] }),
     requestedMints: [SPACEX, ANTH, OPENAI],
@@ -395,20 +404,36 @@ test("one direct pool and two direct pools pass; a USDC → SPCXx → SPACEX hop
     fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
       methods.push((init?.method ?? "GET").toUpperCase());
       assert.equal(init?.body, undefined);
+      assert.equal(new URL(String(input)).searchParams.get("useSharedAccounts"), null);
       return jsonResponse(hop);
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async () => ({ err: null, units: 100, logs: [] }),
+    signAll: async () => {
+      signed += 1;
+      throw new Error("preview must not sign");
+    },
     ataExists: { [SPACEX]: true },
+    loadAccounts: async (addresses) =>
+      addresses.map((address) =>
+        address === config.toBase58() ? { owner: PROGRAM.toBase58(), data: configData } : null,
+      ),
   });
-  assert.equal(result.ok, false);
-  assert.equal(result.prepared, null);
+  assert.equal(result.ok, true, result.message ?? "");
+  assert.equal(result.prepared?.legs.length, 1);
+  assert.equal(result.prepared?.legs[0]?.mint, SPACEX);
   assert.equal(result.fetches.length, 1);
   assert.deepEqual(methods, ["GET"]);
   assert.match(result.fetches[0], /^https:\/\/api\.jup\.ag\/swap\/v2\/build\?/);
-  assert.equal(result.message, translate("pl", "mainnet.noDirectRoute"));
-  assert.equal(result.outcomes.length, 1);
-  assert.equal(result.outcomes[0].ok, false);
+  assert.equal(result.message, null);
+  assert.equal(signed, 0);
+  const tx = result.prepared?.legs[0]?.tx;
+  assert.ok(tx);
+  const ixs = TransactionMessage.decompile(tx.message).instructions;
+  const buy = ixs.find((ix) => ix.programId.equals(PROGRAM));
+  assert.ok(buy);
+  assert.equal(buy.keys.some((key) => key.pubkey.equals(vault)), true);
+  assert.equal(ixs.some((ix) => ix.programId.equals(new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"))), false);
 });
 
 test("v2 build rejects a bad version, a bad mint, and an unknown discriminator", () => {
