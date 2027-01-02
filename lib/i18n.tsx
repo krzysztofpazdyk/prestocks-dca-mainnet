@@ -95,7 +95,7 @@ const pl: Dict = {
   "deposit.interrupted":
     "Odświeżenie przerwało oczekiwanie na wpłatę. Sprawdź saldo vaulta.",
   "deposit.feeHint":
-    "Opłata za zakup = rzeczywisty koszt sieci Solana, zwykle poniżej 0,01 USD, maks. 0,10 USD.",
+    "Automatyczny zakup: 0,1% kupowanej kwoty + koszt sieci Solana (maks. 0,10 USD).",
   "predca.withdraw": "Wypłać",
   "withdraw.sending": "Wysyłam…",
   "predca.withdrawAll": "Wypłać wszystko",
@@ -329,7 +329,9 @@ const pl: Dict = {
   "settings.autoWeekly": "Automatyczne zakupy z vaulta",
   "settings.autoWeeklyHint":
     "Domyślnie wyłączone. Włączenie bierze kwotę z pola powyżej i od razu kupuje 3 PreStock. Harmonogram automatu: w becie co 1 h, po becie raz dziennie. Późniejszych zakupów nie musisz już potwierdzać.",
-  "settings.serviceFee": "Opłata za zakup = rzeczywisty koszt sieci Solana, zwykle poniżej 0,01 USD, maks. 0,10 USD.",
+  "settings.serviceFee": "Automatyczny zakup: 0,1% kupowanej kwoty + koszt sieci Solana (maks. 0,10 USD).",
+  "settings.autoWeeklyFeeTerms":
+    "Automatyczny zakup: 0,1% kupowanej kwoty + koszt sieci Solana (maks. 0,10 USD).",
   "settings.autoWeeklyConfirmTitle": "Włączyć automatyczne zakupy z vaulta?",
   "settings.autoWeeklyConfirmBody":
     "Kontynuacja podzieli ${amount} z vaulta po równo na 3 spółki PreStock. Dostaniesz różną liczbę akcji, zależnie od ceny każdej. Ta transakcja uruchamia harmonogram automatu. Późniejszych zakupów nie musisz już potwierdzać.",
@@ -752,7 +754,7 @@ const en: Dict = {
   "deposit.interrupted":
     "Reload interrupted the deposit wait. Check the vault balance.",
   "deposit.feeHint":
-    "Purchase fee = the actual Solana network cost, usually under 0.01 USD, max 0.10 USD.",
+    "Automatic purchase: 0.1% of the amount bought + Solana network cost (max. 0.10 USD).",
   "predca.withdraw": "Withdraw",
   "withdraw.sending": "Sending...",
   "predca.withdrawAll": "Withdraw all",
@@ -986,7 +988,9 @@ const en: Dict = {
   "settings.autoWeekly": "Automatic purchases from the vault",
   "settings.autoWeeklyHint":
     "Off by default. Enabling takes the amount above and immediately buys 3 PreStocks. Auto-buy schedule: every hour in beta, once a day after beta. You will not need to confirm later purchases.",
-  "settings.serviceFee": "Purchase fee = the actual Solana network cost, usually under 0.01 USD, max 0.10 USD.",
+  "settings.serviceFee": "Automatic purchase: 0.1% of the amount bought + Solana network cost (max. 0.10 USD).",
+  "settings.autoWeeklyFeeTerms":
+    "Automatic purchase: 0.1% of the amount bought + Solana network cost (max. 0.10 USD).",
   "settings.autoWeeklyConfirmTitle": "Enable automatic vault purchases?",
   "settings.autoWeeklyConfirmBody":
     "Continuing will split ${amount} from the vault equally across 3 PreStock companies. You will receive a different number of shares depending on each price. This transaction starts the auto-buy schedule. You will not need to confirm later purchases.",

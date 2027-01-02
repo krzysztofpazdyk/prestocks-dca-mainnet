@@ -325,10 +325,12 @@ export function historyToFillRuns(entries: readonly HistoryEntry[]): Array<{
 export type HistoryRunView = RunRecordData & {
   generation: number;
   previousAccount: boolean;
+  /** Sum of `fee_usdc` for this run. Omitted when the source has no fee record. */
+  feeUsdc?: bigint;
 };
 
 export function entryToRunRecord(entry: HistoryEntry, owner: PublicKey): HistoryRunView {
-  return {
+  const view: HistoryRunView = {
     mints: entry.mints.map((mint) => new PublicKey(mint)),
     amounts: entry.amounts.map((amount) => new BN(amount.toString())),
     signatureHash: [],
@@ -340,6 +342,8 @@ export function entryToRunRecord(entry: HistoryEntry, owner: PublicKey): History
     generation: entry.generation ?? 0,
     previousAccount: entry.previousAccount === true,
   };
+  if (entry.feeUsdc != null) view.feeUsdc = entry.feeUsdc;
+  return view;
 }
 
 /** Raw USDC per leg: explicit `usdc_each`, otherwise `usdc_burned / 3`. */

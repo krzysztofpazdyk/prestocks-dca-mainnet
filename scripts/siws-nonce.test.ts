@@ -40,6 +40,7 @@ test("the SIWS message matches parse_siws_message line for line", () => {
       OWNER,
       "",
       "action:enable",
+      "fees:v2 0.1% + network cost",
       "",
       "URI: https://predca.app",
       "Version: 1",

@@ -112,6 +112,12 @@ export type AutoWeeklyBuyApi = {
   feeEnabled: boolean;
   /** Recent runs from the signed-in status. Empty until a read succeeds. */
   fees: PurchaseFeeRow[];
+  /** `v2` after the fee-terms line was signed. Null when status says it is absent. */
+  feeTermsVersion: "v2" | null;
+  /** True only when auto-buy is on and v2 consent is still missing. */
+  feeConsentRequired: boolean;
+  /** One signature that records v2. Does not turn auto-buy off. */
+  acceptFeeTerms: () => Promise<void>;
   /** Last automatic attempt from signed-in status. Null when the read has none. */
   lastPass: LastPass | null;
   /** Price-limit alerts from signed-in status. Empty when the keeper cleared them. */
@@ -165,6 +171,8 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
   const [statusChecked, setStatusChecked] = useState(false);
   const [feeEnabled, setFeeEnabled] = useState(false);
   const [fees, setFees] = useState<PurchaseFeeRow[]>([]);
+  const [feeTermsVersion, setFeeTermsVersion] = useState<"v2" | null>(null);
+  const [feeConsentRequired, setFeeConsentRequired] = useState(false);
   const [lastPass, setLastPass] = useState<LastPass | null>(null);
   const [priceLimits, setPriceLimits] = useState<Record<string, PriceLimitEntry>>({});
 
@@ -266,6 +274,8 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       setKeeperMode(null);
       setFeeEnabled(false);
       setFees([]);
+      setFeeTermsVersion(null);
+      setFeeConsentRequired(false);
       setLastPass(null);
       setPriceLimits({});
     }
@@ -278,6 +288,8 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
   const clearKeeperDisplay = useCallback(() => {
     setFeeEnabled(false);
     setFees([]);
+    setFeeTermsVersion(null);
+    setFeeConsentRequired(false);
     setLastPass(null);
     setPriceLimits({});
     setNextAt(null);
@@ -322,6 +334,8 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       if (st.ok) {
         setFeeEnabled(st.feeEnabled === true);
         setFees(st.fees ?? []);
+        setFeeTermsVersion(st.feeTermsVersion === "v2" ? "v2" : null);
+        setFeeConsentRequired(st.feeConsentRequired === true);
         setLastPass(st.lastPass ?? null);
         setPriceLimits(st.priceLimits ?? {});
       } else {
@@ -859,6 +873,8 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
     if (st.ok) {
       setFeeEnabled(st.feeEnabled === true);
       setFees(st.fees ?? []);
+      setFeeTermsVersion(st.feeTermsVersion === "v2" ? "v2" : null);
+      setFeeConsentRequired(st.feeConsentRequired === true);
       setLastPass(st.lastPass ?? null);
       setPriceLimits(st.priceLimits ?? {});
     } else {
@@ -1105,6 +1121,30 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
     };
   }, [prefsReady, enabled, tick]);
 
+  const acceptFeeTerms = useCallback(async () => {
+    const owner = ownerRef.current;
+    const sign = signMessageRef.current;
+    if (!owner || !sign) return;
+    const epoch = statusEpochRef.current;
+    const res = await keeperEnable(owner, false, sign);
+    if (statusEpochRef.current !== epoch) return;
+    if (!res.ok) {
+      const err = res.error ?? "";
+      if (err.startsWith("sign_rejected")) {
+        setPhase("error");
+        setMessage(tRef.current("auto.signRejected", { error: err }));
+      }
+      return;
+    }
+    if (typeof res.feeConsentRequired === "boolean") {
+      setFeeConsentRequired(res.feeConsentRequired);
+      setFeeTermsVersion(res.feeTermsVersion === "v2" ? "v2" : null);
+      return;
+    }
+    setFeeTermsVersion("v2");
+    setFeeConsentRequired(false);
+  }, []);
+
   const loginStatus = useCallback(async () => {
     const owner = ownerRef.current;
     const sign = signMessageRef.current;
@@ -1138,6 +1178,9 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       statusChecked,
       feeEnabled,
       fees,
+      feeTermsVersion,
+      feeConsentRequired,
+      acceptFeeTerms,
       lastPass,
       priceLimits,
       keeperLoggedIn,
@@ -1161,6 +1204,9 @@ function useAutoWeeklyBuyImpl(): AutoWeeklyBuyApi {
       statusChecked,
       feeEnabled,
       fees,
+      feeTermsVersion,
+      feeConsentRequired,
+      acceptFeeTerms,
       lastPass,
       priceLimits,
       keeperLoggedIn,

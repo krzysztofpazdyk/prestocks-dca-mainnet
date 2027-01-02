@@ -1,8 +1,8 @@
 /**
  * Owner-signed manual buy. The wallet is the only signer and the fee payer.
- * Quote and min_out come only from a live Jupiter Metis V1 quote
- * (`onlyDirectRoutes=true`) plus `/swap/v1/swap-instructions`.
+ * Quote and min_out come only from one live Jupiter `GET /swap/v2/build`.
  * noir does not compute min_out and does not build a route.
+ * A response whose transactionVersion is not 0 is rejected.
  */
 
 import {
@@ -46,9 +46,8 @@ import {
 
 export const JUPITER_V6 = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
 export { PREDCA_MAINNET_PROGRAM };
-/** Metis V1 honors `onlyDirectRoutes`. `/swap/v2/build` ignores it. */
-export const JUP_QUOTE_URL = "https://api.jup.ag/swap/v1/quote";
-export const JUP_IX_URL = "https://api.jup.ag/swap/v1/swap-instructions";
+/** One Jupiter Swap V2 build. Directness is checked on `routePlan`, not by a query flag. */
+export const JUP_BUILD_URL = "https://api.jup.ag/swap/v2/build";
 
 /** sha256("global:owner_buy_leg")[0..8] */
 export const OWNER_BUY_LEG_DISC = Uint8Array.from([234, 12, 39, 232, 198, 114, 66, 194]);
@@ -59,7 +58,7 @@ const DISC_ROUTE = Uint8Array.from([229, 23, 203, 151, 122, 227, 173, 42]);
 const DISC_SHARED_ACCOUNTS_ROUTE = Uint8Array.from([193, 32, 155, 51, 65, 214, 156, 129]);
 
 export const MAX_BYTES_STEPS = [850, 750, 650] as const;
-/** Account cap for the V1 quote. A smaller cap is only a size retry. */
+/** Account cap for the V2 build. A smaller cap is only a size retry. */
 export const MAX_ACCOUNT_STEPS = [40, 32, 24] as const;
 export const PACKET_LIMIT = 1232;
 export const QUOTE_MAX_AGE_MS = 30_000;
@@ -458,54 +457,32 @@ function asBigint(value: unknown): bigint | null {
   return null;
 }
 
-export function jupQuoteUrl(args: {
+/**
+ * One `GET /swap/v2/build`. No `onlyDirectRoutes`, platform fee, or API key.
+ * `taker` is the user-config PDA. `destinationTokenAccount` is the owner ATA.
+ */
+export function jupBuildUrl(args: {
   inputMint?: string;
   outputMint: string;
   amount: bigint;
   slippageBps: number;
   maxAccounts: number;
+  taker: string;
+  destinationTokenAccount: string;
 }): string {
   const q = new URLSearchParams({
     inputMint: args.inputMint ?? USDC_MAINNET_MINT,
     outputMint: args.outputMint,
     amount: args.amount.toString(),
     slippageBps: String(args.slippageBps),
-    onlyDirectRoutes: "true",
     maxAccounts: String(args.maxAccounts),
-  });
-  return `${JUP_QUOTE_URL}?${q.toString()}`;
-}
-
-/** No platform fee. The taker is the vault user PDA. Destination is the owner ATA. */
-export function jupSwapIxBody(args: {
-  quoteResponse: unknown;
-  userPublicKey: string;
-  destinationTokenAccount: string;
-}): Record<string, unknown> {
-  return {
-    quoteResponse: args.quoteResponse,
-    userPublicKey: args.userPublicKey,
+    taker: args.taker,
     destinationTokenAccount: args.destinationTokenAccount,
-    wrapAndUnwrapSol: false,
-    skipUserAccountsRpcCalls: true,
-  };
-}
-
-export function mergeQuoteAndSwap(quote: unknown, ix: unknown): Record<string, unknown> {
-  const left = quote && typeof quote === "object" ? (quote as Record<string, unknown>) : {};
-  const right = ix && typeof ix === "object" ? (ix as Record<string, unknown>) : {};
-  return {
-    inputMint: left.inputMint,
-    outputMint: left.outputMint,
-    inAmount: left.inAmount,
-    outAmount: left.outAmount,
-    otherAmountThreshold: left.otherAmountThreshold,
-    routePlan: left.routePlan,
-    swapInstruction: right.swapInstruction,
-    setupInstructions: right.setupInstructions,
-    addressesByLookupTableAddress: right.addressesByLookupTableAddress,
-    addressLookupTableAddresses: right.addressLookupTableAddresses,
-  };
+    wrapAndUnwrapSol: "false",
+    transactionVersion: "0",
+    dynamicSwap: "false",
+  });
+  return `${JUP_BUILD_URL}?${q.toString()}`;
 }
 
 export function parseJupBuild(
@@ -516,6 +493,10 @@ export function parseJupBuild(
     throw new OwnerBuyError("jupiter", PRICE_UNAVAILABLE_PL);
   }
   const body = raw as Record<string, unknown>;
+  const version = body.transactionVersion;
+  if (version !== 0 && version !== "0") {
+    throw new OwnerBuyError("jupiter", PRICE_UNAVAILABLE_PL);
+  }
   const swap = body.swapInstruction as Record<string, unknown> | undefined;
   if (!swap || typeof swap !== "object") {
     throw new OwnerBuyError("jupiter", PRICE_UNAVAILABLE_PL);

@@ -74,16 +74,12 @@ function buildBody(outputMint: string, count = 12): unknown {
       data: swapData(),
     },
     addressesByLookupTableAddress: {},
+    transactionVersion: 0,
   };
 }
 
-function mintFromJupCall(input: RequestInfo | URL, init?: RequestInit, fallback = ""): string {
-  const url = String(input);
-  if (url.includes("/swap/v1/swap-instructions")) {
-    const sent = JSON.parse(String(init?.body ?? "{}")) as { quoteResponse?: { outputMint?: string } };
-    return sent.quoteResponse?.outputMint || fallback;
-  }
-  return new URL(url).searchParams.get("outputMint") || fallback;
+function mintFromJupCall(input: RequestInfo | URL, fallback = ""): string {
+  return new URL(String(input)).searchParams.get("outputMint") || fallback;
 }
 
 function snap(over: Partial<RunSnap> = {}): RunSnap {
@@ -215,7 +211,7 @@ test("retry uses the open run mints and only the free leg", async () => {
     sleep: async () => {},
     fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
       urls.push(String(input));
-      return jsonResponse(buildBody(mintFromJupCall(input, init, OPENAI)));
+      return jsonResponse(buildBody(mintFromJupCall(input, OPENAI)));
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async () => ({ err: null, units: 100, logs: [] }),
@@ -229,9 +225,11 @@ test("retry uses the open run mints and only the free leg", async () => {
   assert.equal(preview.ok, true);
   assert.equal(preview.signatures.length, 0);
   assert.equal(signed, 0);
-  assert.equal(urls.length, 2);
+  assert.equal(urls.length, 1);
   assert.equal(urls[0].includes(OPENAI), true);
-  assert.equal(urls[0].includes("onlyDirectRoutes=true"), true);
+  assert.equal(urls[0].includes("transactionVersion=0"), true);
+  assert.equal(urls[0].includes("dynamicSwap=false"), true);
+  assert.equal(urls[0].includes("onlyDirectRoutes"), false);
   assert.equal(urls[0].includes(ANTH), false);
   assert.equal(urls[0].includes("/swap/v2/execute"), false);
 });
@@ -256,7 +254,7 @@ test("a missing ATA shows rent from the RPC helper and an existing ATA shows zer
     now: () => 5_000,
     sleep: async () => {},
     fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
-      return jsonResponse(buildBody(mintFromJupCall(input, init, ANTH), 8));
+      return jsonResponse(buildBody(mintFromJupCall(input, ANTH), 8));
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async () => ({ err: null, units: 80, logs: [] }),
@@ -295,7 +293,7 @@ test("preview does not sign, a fresh quote is reused, and a 31s quote is rebuilt
     sleep: async () => {},
     fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
       urls.push(String(input));
-      return jsonResponse(buildBody(mintFromJupCall(input, init, ANTH)));
+      return jsonResponse(buildBody(mintFromJupCall(input, ANTH)));
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async () => ({ err: null, units: 100, logs: [] }),
@@ -310,11 +308,11 @@ test("preview does not sign, a fresh quote is reused, and a 31s quote is rebuilt
   const preview = await previewOwnerBuy(deps);
   assert.equal(preview.signatures.length, 0);
   assert.equal(signed, 0);
-  assert.equal(urls.length, 6);
+  assert.equal(urls.length, 3);
   clock = 1_000 + 29_000;
   const fresh = await signPreparedOwnerBuy(deps, preview.prepared!);
   assert.equal(fresh.ok, true);
-  assert.equal(urls.length, 6);
+  assert.equal(urls.length, 3);
   assert.equal(fresh.signatures.length, 3);
   assert.equal(signed, 3);
 
@@ -325,7 +323,7 @@ test("preview does not sign, a fresh quote is reused, and a 31s quote is rebuilt
   clock = 5_000 + 31_000;
   const rebuilt = await signPreparedOwnerBuy(deps, again.prepared!);
   assert.equal(rebuilt.ok, true);
-  assert.equal(urls.length, 12);
+  assert.equal(urls.length, 6);
   assert.equal(rebuilt.signatures[0], "sig-buy");
   assert.equal(signed, 3);
 });
@@ -348,7 +346,7 @@ test("a buy that does not fit with the ATA confirms the ATA before the leg", asy
       events.push("fetch");
       // 23 static accounts: the buy with the ATA is 1250 bytes, the buy alone is 1112.
       // Signer flags on the route are cleared, so 22 now fits beside the ATA.
-      return jsonResponse(buildBody(mintFromJupCall(input, init, SPACEX), 23));
+      return jsonResponse(buildBody(mintFromJupCall(input, SPACEX), 23));
     }) as typeof fetch,
     blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
     simulate: async () => {
@@ -386,7 +384,7 @@ test("a buy that does not fit with the ATA confirms the ATA before the leg", asy
       sleep: async () => {},
       fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
         events.push("fetch");
-        return jsonResponse(buildBody(mintFromJupCall(input, init, SPACEX), 23));
+        return jsonResponse(buildBody(mintFromJupCall(input, SPACEX), 23));
       }) as typeof fetch,
       blockhash: async () => new PublicKey(new Uint8Array(32)).toBase58(),
       simulate: async () => {

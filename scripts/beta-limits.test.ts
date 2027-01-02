@@ -244,12 +244,10 @@ test("a manual amount is the owner_buy_leg amount and does not touch the automat
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     urls.push(url);
-    const quote = url.includes("/swap/v1/quote") ? new URL(url) : null;
-    const posted = url.includes("/swap/v1/swap-instructions")
-      ? (JSON.parse(String(init?.body ?? "{}")) as { quoteResponse?: { outputMint?: string; inAmount?: string } })
-      : null;
-    const mint = quote?.searchParams.get("outputMint") ?? posted?.quoteResponse?.outputMint ?? ANTH;
-    const amount = quote?.searchParams.get("amount") ?? posted?.quoteResponse?.inAmount ?? "0";
+    assert.notEqual((init?.method ?? "GET").toUpperCase(), "POST");
+    const quote = url.includes("/swap/v2/build") ? new URL(url) : null;
+    const mint = quote?.searchParams.get("outputMint") ?? ANTH;
+    const amount = quote?.searchParams.get("amount") ?? "0";
     const data = Buffer.alloc(24);
     Buffer.from(ROUTE_V2).copy(data, 0);
     const accounts = [];
@@ -276,6 +274,7 @@ test("a manual amount is the owner_buy_leg amount and does not touch the automat
           data: data.toString("base64"),
         },
         addressesByLookupTableAddress: {},
+        transactionVersion: 0,
       }),
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
@@ -298,12 +297,18 @@ test("a manual amount is the owner_buy_leg amount and does not touch the automat
     ataExists: { [ANTH]: true, [OPENAI]: true, [SPACEX]: true },
   });
   assert.equal(result.prepared?.usdcRaw, leg);
-  const quotes = urls.filter((url) => url.includes("/swap/v1/quote"));
+  const quotes = urls.filter((url) => url.includes("/swap/v2/build"));
   assert.equal(quotes.length, 3);
+  assert.equal(urls.some((url) => url.includes("swap/v1") || url.includes("swap-instructions")), false);
   for (const url of quotes) {
     const query = new URL(url);
     assert.equal(query.searchParams.get("amount"), leg.toString());
-    assert.equal(query.searchParams.get("onlyDirectRoutes"), "true");
+    assert.equal(query.searchParams.get("transactionVersion"), "0");
+    assert.equal(query.searchParams.get("dynamicSwap"), "false");
+    assert.equal(query.searchParams.get("maxAccounts"), "40");
+    assert.equal(query.searchParams.get("onlyDirectRoutes"), null);
+    assert.equal(query.searchParams.get("platformFeeBps"), null);
+    assert.equal(query.searchParams.get("feeAccount"), null);
   }
   assert.ok(result.prepared);
   for (const row of result.prepared.legs) {

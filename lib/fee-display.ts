@@ -40,6 +40,16 @@ export function formatFeeAmount(amount: number): string | null {
   return text.length > 0 ? text : null;
 }
 
+/**
+ * USD for a history row from raw `fee_usdc` (6 decimals).
+ * Undefined means the purchase has no fee record, so the line stays hidden.
+ * Zero is known and still produces no line.
+ */
+export function feeUsdFromRaw(feeUsdc: bigint | null | undefined): number | undefined {
+  if (typeof feeUsdc !== "bigint" || feeUsdc < BigInt(0)) return undefined;
+  return Number(feeUsdc) / 1_000_000;
+}
+
 /** Per-run note. Zero, missing, and non-finite amounts produce no line. */
 export function historyFeeLabel(
   feeUsd: number | null | undefined,

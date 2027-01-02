@@ -874,6 +874,9 @@ export function SettingsView() {
                     each: formatGrouped(weekly / 3, { min: 2, max: 2 }),
                   })}
                 </p>
+                <p className="mt-3 text-sm leading-relaxed text-[#c5cedb] text-justify">
+                  {t("settings.autoWeeklyFeeTerms")}
+                </p>
                 <div className="mt-5 flex flex-wrap justify-end gap-2">
                   {enableAsk ? (
                     <>

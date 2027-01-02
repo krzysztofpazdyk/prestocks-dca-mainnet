@@ -12,7 +12,7 @@ PreDCA lets Solana users fund a personal on-chain USDC vault and run automated o
 
 - **Per-user on-chain USDC vault** powered by the `predca` Anchor program on Solana Mainnet (`4caznuKiqbm345Hoax6KjhReJqNMhv148enYhiSHFEbF`)
 - **Automated & manual DCA buys** with AI-assisted / metric-based asset ranking and optional BYOK keys (TypeSafe / xAI Grok) stored locally in the browser
-- **Jupiter pricing & direct-route swaps** using Jupiter `/price/v3` and `/swap/v1` swap instructions signed directly by the user's wallet
+- **Jupiter pricing & direct-route swaps** using Jupiter `/price/v3` and one `/swap/v2/build` request signed directly by the user's wallet
 - **One-transaction full withdrawal** (`withdraw_usdc` with optional `close_user`) returning vault USDC directly to the owner's ATA
 - **Multi-wallet support:** Phantom, Solflare, and Privy (email / Google embedded Solana wallets)
 - **On-chain beta guard:** `ProgramConfig` PDA flag controls beta limits and cadence directly from RPC
